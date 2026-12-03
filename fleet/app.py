@@ -227,6 +227,13 @@ def create_app(config_overrides=None):
                   type: string
                   example: alfa
                   description: "[a-z0-9-]{3,24}, dns-safe"
+                webapp:
+                  type: boolean
+                  default: true
+                  description: "include the davpn2fa-webapp admin UI container (false = pure VPN tenant, managed via the fleet API)"
+                env:
+                  type: object
+                  description: "passthrough options (OPENVPN_STATIC_ROUTES, DNS, PROTO, EASYRSA_*) — fleet-managed keys are rejected"
         responses:
           200: {description: provisioned — credentials in the body, show once}
           400: {description: invalid name}
@@ -240,13 +247,16 @@ def create_app(config_overrides=None):
             return _err(str(exc), 400)
         try:
             passthrough = _validate_passthrough(body.get("env"))
-            alloc = registry.allocate(conn, name)
+            with_webapp = body.get("webapp", True)
+            if not isinstance(with_webapp, bool):
+                raise ValueError("webapp must be a boolean (true/false)")
+            alloc = registry.allocate(conn, name, with_webapp=with_webapp)
         except (ValueError, RuntimeError) as exc:
             return _err(str(exc), 400 if isinstance(exc, ValueError) else 409)
         return run_or_fail(
             stacks.create, conn, runner(), app.config["FLEET_DATA_DIR"],
             name, alloc, app.config.get("OPENVPN_SERVER_IP", ""),
-            passthrough,
+            passthrough, with_webapp,
         )
 
     def _stack_or_404(name):

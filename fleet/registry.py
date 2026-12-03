@@ -28,6 +28,14 @@ def connect(data_dir: str) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     _ensure_schema(conn)
+    # legacy registries (pre-webapp flag): the column is added with
+    # DEFAULT 1 — every existing stack has the admin UI
+    cur = conn.execute("PRAGMA table_info(stacks)")
+    if "webapp" not in [r[1] for r in cur.fetchall()]:
+        with conn:
+            conn.execute(
+                "ALTER TABLE stacks ADD COLUMN webapp INTEGER NOT NULL DEFAULT 1"
+            )
     return conn
 
 
@@ -39,7 +47,8 @@ def _ensure_schema(conn):
                web_port    INTEGER NOT NULL UNIQUE,
                subnet_n    INTEGER NOT NULL UNIQUE,
                created_at  TEXT NOT NULL,
-               status      TEXT NOT NULL DEFAULT 'created'
+               status      TEXT NOT NULL DEFAULT 'created',
+               webapp      INTEGER NOT NULL DEFAULT 1
            )"""
     )
     conn.commit()
@@ -53,9 +62,11 @@ def validate_name(name: str) -> str:
     return name
 
 
-def allocate(conn, name: str):
+def allocate(conn, name: str, with_webapp: bool = True):
     """Reserve the next free (vpn_port, web_port, subnet) for a new stack.
-    Raises RuntimeError when the host cap is reached."""
+    Raises RuntimeError when the host cap is reached. web_port is always
+    allocated (bookkeeping) but only USED when with_webapp — the tenant
+    compose simply doesn't map it."""
     with _lock, conn:
         n = conn.execute("SELECT count(*) FROM stacks").fetchone()[0]
         if n >= MAX_STACKS:
@@ -75,11 +86,14 @@ def allocate(conn, name: str):
                    if o not in used_sub)
         conn.execute(
             """INSERT INTO stacks (name, vpn_port, web_port, subnet_n,
-                                   created_at, status)
-               VALUES (?, ?, ?, ?, datetime('now'), 'created')""",
-            (name, vpn, web, sub),
+                                   created_at, status, webapp)
+               VALUES (?, ?, ?, ?, datetime('now'), 'created', ?)""",
+            (name, vpn, web, sub, 1 if with_webapp else 0),
         )
-    return {"name": name, "vpn_port": vpn, "web_port": web, "subnet_n": sub}
+    return {
+        "name": name, "vpn_port": vpn, "web_port": web, "subnet_n": sub,
+        "webapp": bool(with_webapp),
+    }
 
 
 def get(conn, name: str):

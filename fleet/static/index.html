@@ -81,6 +81,9 @@
       <input id="c-name" placeholder="name (a-z 0-9 -)" style="width:180px">
       <input id="c-routes" placeholder="OPENVPN_STATIC_ROUTES (optional, CIDR,CSV)"
              style="flex:1;min-width:260px">
+      <label style="display:inline-flex;gap:6px;align-items:center">
+        <input type="checkbox" id="c-webapp" checked> admin webapp
+      </label>
       <button class="pri" onclick="create()">Create stack</button>
     </div>
     <div class="row">
@@ -101,7 +104,7 @@ everything fleet-managed (ports, subnet, credentials) is rejected.</div>
   <section id="stacksbox" class="hide">
     <h2>Stacks <button style="float:right" onclick="refresh()">↻</button></h2>
     <table><thead><tr>
-      <th>NAME</th><th>STATUS</th><th>VPN</th><th>ADMIN UI</th><th>SUBNET</th><th>ACTIONS</th>
+      <th>NAME</th><th>STATUS</th><th>WEBAPP</th><th>VPN</th><th>ADMIN UI</th><th>SUBNET</th><th>ACTIONS</th>
     </tr></thead><tbody id="stackrows"></tbody></table>
   </section>
 
@@ -174,8 +177,9 @@ async function refresh() {
     const tr = document.createElement("tr");
     tr.innerHTML =
       `<td><b>${s.name}</b></td><td><span class="chip ${s.status}">${s.status}</span></td>` +
+      `<td>${s.webapp ? "✓" : "—"}</td>` +
       `<td class="muted">:${s.vpn_port}/udp</td>` +
-      `<td class="muted"><a href="http://127.0.0.1:${s.web_port}" target="_blank">:${s.web_port}</a></td>` +
+      `<td class="muted">${s.webapp ? `<a href="http://127.0.0.1:${s.web_port}" target="_blank">:${s.web_port}</a>` : "—"}</td>` +
       `<td class="muted">10.${s.subnet_n}.0.0/24</td><td></td>`;
     const td = tr.lastElementChild;
     for (const [label, fn, cls] of [
@@ -219,15 +223,20 @@ async function create() {
   note("provisioning " + $("c-name").value + "… (init-pki included, ~20-40s)");
   const j = await api("/stacks", {
     method: "POST",
-    body: JSON.stringify({ name: $("c-name").value.trim(), env }),
+    body: JSON.stringify({
+      name: $("c-name").value.trim(), env, webapp: $("c-webapp").checked,
+    }),
   });
-  $("create-out").innerHTML =
-    `<div class="once">STACK CREATED — credentials shown ONCE
+  $("create-out").innerHTML = j.webapp
+    ? `<div class="once">STACK CREATED — credentials shown ONCE
 admin email:    ${j.admin_email}
 admin password: ${j.admin_password}
 vpn:  ${j.vpn_endpoint}
 ui:   ${j.admin_ui}</div>
-<p class="muted">store them now — the fleet keeps only the hash.</p>`;
+<p class="muted">store them now — the fleet keeps only the hash.</p>`
+    : `<div class="once">VPN-ONLY STACK CREATED (no admin webapp)
+vpn: ${j.vpn_endpoint}</div>
+<p class="muted">manage the users of this stack from the Users panel below.</p>`;
   $("c-name").value = ""; $("c-routes").value = "";
   await refresh();
 }

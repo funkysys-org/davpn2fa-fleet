@@ -307,3 +307,76 @@ def test_create_without_env_unchanged(fleet):
     r = _create(c, "alfa")
     assert r.status_code == 200
     assert r.get_json()["env_applied"] == {}
+
+
+# ── webapp include/exclude at create ─────────────────────────────────────────
+
+
+def test_create_without_webapp_is_a_pure_vpn_tenant(fleet):
+    c, runner = fleet
+    r = c.post(
+        "/stacks",
+        json={"name": "vpnonly", "webapp": False},
+        headers=H,
+    )
+    assert r.status_code == 200, r.get_data(as_text=True)
+    j = r.get_json()
+    assert j["webapp"] is False
+    assert "admin_ui" not in j
+    assert "admin_password" not in j
+    assert "manage users of this stack through the fleet API" in j["note"]
+
+    # the compose has the openvpn service and NO webapp service
+    compose = __import__("pathlib").Path(
+        c.application.config["FLEET_DATA_DIR"], "stacks", "vpnonly",
+        "docker-compose.yml"
+    ).read_text()
+    assert "openvpn:" in compose
+    assert "webapp:" not in compose
+    assert "davpn2fa-webapp" not in compose
+
+    # the .env carries NO webapp secrets
+    env = __import__("pathlib").Path(
+        c.application.config["FLEET_DATA_DIR"], "stacks", "vpnonly", ".env"
+    ).read_text()
+    assert "ADMIN_PASSWORD_HASH" not in env
+    assert "API_TOKEN" not in env
+    assert "VPN_PORT='11941'" in env
+
+    # registry flags it
+    row = c.get("/stacks/vpnonly", headers=H).get_json()
+    assert row["webapp"] == 0
+
+    # user ops STILL work (the data plane exists)
+    r = c.post(
+        "/stacks/vpnonly/users", json={"username": "alice", "totp": False},
+        headers=H,
+    )
+    assert r.status_code == 200
+
+
+def test_create_webapp_true_explicit_is_the_default_shape(fleet):
+    c, _ = fleet
+    r = c.post(
+        "/stacks", json={"name": "full", "webapp": True}, headers=H
+    )
+    j = r.get_json()
+    assert j["webapp"] is True
+    assert j["admin_ui"].startswith("http://127.0.0.1:")
+    compose = __import__("pathlib").Path(
+        c.application.config["FLEET_DATA_DIR"], "stacks", "full",
+        "docker-compose.yml"
+    ).read_text()
+    assert "davpn2fa-webapp:latest" in compose
+
+
+def test_create_webapp_must_be_boolean(fleet):
+    c, _ = fleet
+    for i, bad in enumerate(("true", 1, None, [True])):
+        r = c.post(
+            "/stacks",
+            json={"name": f"nobool{i}", "webapp": bad},
+            headers=H,
+        )
+        assert r.status_code == 400, bad
+        assert "boolean" in r.get_json()["error"]
