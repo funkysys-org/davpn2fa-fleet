@@ -205,3 +205,20 @@ def test_update_pulls_and_recreates(fleet):
     assert c.post("/stacks/alfa/update", headers=H).status_code == 200
     joined = [" ".join(a) for a in runner.calls]
     assert any(" pull" in s for s in joined)
+
+
+def test_production_app_boots_with_a_real_runner_registered(tmp_path):
+    """Live-reported on the maintainer's server: the first /stacks POST
+    crashed with KeyError: 'fleet_runner' — the fake runner was wired by
+    the TEST fixture only, and create_app never registered the real one.
+    Regression: a production app (no injection) must always carry a
+    DockerRunner in extensions."""
+    from fleet.docker_runner import DockerRunner
+
+    app = create_app(
+        {
+            "FLEET_API_TOKEN": "a" * 32,
+            "FLEET_DATA_DIR": str(tmp_path / "data"),
+        }
+    )
+    assert isinstance(app.extensions["fleet_runner"], DockerRunner)

@@ -15,6 +15,7 @@ import secrets
 from flask import Flask, jsonify, request
 
 from . import registry, stacks, users
+from .docker_runner import DockerRunner
 
 KNOWN_WEAK = {"change-me", "change-me-in-production", "test-token"}
 TOKEN_MIN_LEN = 32
@@ -52,6 +53,10 @@ def create_app(config_overrides=None):
     os.makedirs(app.config["FLEET_DATA_DIR"], exist_ok=True)
     conn = registry.connect(app.config["FLEET_DATA_DIR"])
     app.config["FLEET_CONN"] = conn
+
+    # production wiring: the REAL runner (tests may override extensions
+    # with a fake — but the app must never boot without one registered)
+    app.extensions["fleet_runner"] = DockerRunner()
 
     def require_token(fn):
         @functools.wraps(fn)
