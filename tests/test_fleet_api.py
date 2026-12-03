@@ -1,0 +1,207 @@
+import pytest
+
+from fleet.app import create_app
+from fleet.docker_runner import FakeRunner
+
+TOKEN = "f" * 32
+
+
+@pytest.fixture()
+def fleet(tmp_path):
+    runner = FakeRunner()
+    app = create_app(
+        {
+            "FLEET_API_TOKEN": TOKEN,
+            "FLEET_DATA_DIR": str(tmp_path / "data"),
+            "OPENVPN_SERVER_IP": "203.0.113.10",
+            "FLEET_RUNNER": runner,
+        }
+    )
+    app.extensions["fleet_runner"] = runner
+    app.testing = True
+    with app.test_client() as c:
+        yield c, runner
+
+
+H = {"Authorization": f"Bearer {TOKEN}"}
+
+
+def _authed(c):
+    return lambda *a, **kw: c.open(*a, headers=H, **kw)
+
+
+def _create(c, name="alfa"):
+    return c.post("/stacks", json={"name": name}, headers=H)
+
+
+# ── boot guard ───────────────────────────────────────────────────────────────
+
+
+def test_boot_refuses_weak_token(tmp_path):
+    with pytest.raises(RuntimeError, match="FLEET_API_TOKEN"):
+        create_app(
+            {
+                "FLEET_API_TOKEN": "short",
+                "FLEET_DATA_DIR": str(tmp_path / "d"),
+            }
+        )
+
+
+def test_boot_refuses_known_default(tmp_path):
+    with pytest.raises(RuntimeError, match="FLEET_API_TOKEN"):
+        create_app(
+            {
+                "FLEET_API_TOKEN": "change-me-in-production",
+                "FLEET_DATA_DIR": str(tmp_path / "d"),
+            }
+        )
+
+
+# ── auth ─────────────────────────────────────────────────────────────────────
+
+
+def test_routes_require_token(fleet):
+    c, _ = fleet
+    for path, method in (
+        ("/stacks", "post"),
+        ("/stacks", "get"),
+        ("/stacks/alfa", "get"),
+        ("/stacks/alfa/stop", "post"),
+        ("/stacks/alfa", "delete"),
+    ):
+        r = c.open(path, method=method)
+        assert r.status_code == 401, path
+    r = c.get("/stacks", headers={"Authorization": "Bearer " + "x" * 32})
+    assert r.status_code == 401
+
+
+def test_healthz_is_open(fleet):
+    c, _ = fleet
+    r = c.get("/healthz")
+    assert r.status_code == 200
+    assert r.get_json()["status"] == "ok"
+
+
+# ── create: the full provisioning flow ───────────────────────────────────────
+
+
+def test_create_provisions_stack_and_returns_show_once_creds(fleet):
+    c, runner = fleet
+    r = _create(c)
+    assert r.status_code == 200, r.get_data(as_text=True)
+    j = r.get_json()
+    assert j["name"] == "alfa"
+    assert j["vpn_endpoint"] == "203.0.113.10:11941/udp"
+    assert j["admin_ui"] == "http://127.0.0.1:18081"
+    assert j["subnet"] == "10.8.0.0/24"
+    # show-once credentials
+    assert j["admin_password"]
+    assert j["note"]
+
+    # the exact docker choreography: up -> init-pki -> restart
+    projs = [argv[3] for argv in runner.calls if argv[:3] == ["docker", "compose", "-p"]]
+    assert projs.count("alfa") >= 3
+    joined = [" ".join(a) for a in runner.calls]
+    assert any("exec -T openvpn init-pki" in s for s in joined)
+    assert any(" restart" in s for s in joined)
+
+    # tenant files exist; hash single-quoted (compose $ lesson)
+    env = open(
+        next(
+            str(p)
+            for p in __import__("pathlib").Path(
+                c.application.config["FLEET_DATA_DIR"], "stacks", "alfa"
+            ).iterdir()
+            if p.name == ".env"
+        )
+    ).read()
+    assert "ADMIN_PASSWORD_HASH='" in env
+    assert "VPN_PORT='11941'" in env
+
+
+def test_create_allocates_distinct_resources(fleet):
+    c, _ = fleet
+    a = _create(c, "alfa").get_json()
+    b = _create(c, "beta").get_json()
+    assert b["vpn_endpoint"].endswith("11942/udp")
+    assert b["subnet"] == "10.9.0.0/24"
+    assert a["subnet"] != b["subnet"]
+
+
+def test_create_rejects_bad_name(fleet):
+    c, _ = fleet
+    for bad in ("A", "ab", "UPPER", "with space", "dot.name", "", None):
+        r = c.post("/stacks", json={"name": bad}, headers=H)
+        assert r.status_code == 400, bad
+
+
+def test_create_duplicate_conflicts(fleet):
+    c, _ = fleet
+    assert _create(c, "alfa").status_code == 200
+    r = _create(c, "alfa")
+    assert r.status_code == 409
+
+
+def test_create_docker_failure_marks_error_and_surfaces_stderr(fleet):
+    c, runner = fleet
+    runner.queue(
+        lambda argv: "init-pki" in argv,
+        returncode=1,
+        stderr="easyrsa exploded",
+    )
+    r = _create(c, "broken")
+    assert r.status_code == 502
+    assert "easyrsa exploded" in r.get_json()["error"]
+    # registry honestly says error
+    st = c.get("/stacks/broken", headers=H).get_json()
+    assert st["status"] == "error"
+
+
+# ── lifecycle ────────────────────────────────────────────────────────────────
+
+
+def test_stop_start_restart_and_list(fleet):
+    c, runner = fleet
+    _create(c, "alfa")
+    assert c.post("/stacks/alfa/stop", headers=H).status_code == 200
+    assert c.get("/stacks/alfa", headers=H).get_json()["status"] == "stopped"
+    assert c.post("/stacks/alfa/start", headers=H).status_code == 200
+    assert c.get("/stacks/alfa", headers=H).get_json()["status"] == "running"
+    assert c.post("/stacks/alfa/restart", headers=H).status_code == 200
+    listed = c.get("/stacks", headers=H).get_json()["stacks"]
+    assert [s["name"] for s in listed] == ["alfa"]
+
+
+def test_stop_unknown_stack_404(fleet):
+    c, _ = fleet
+    assert c.post("/stacks/ghost/stop", headers=H).status_code == 404
+
+
+def test_remove_without_purge_keeps_volumes(fleet):
+    c, runner = fleet
+    _create(c, "alfa")
+    r = c.delete("/stacks/alfa", headers=H)
+    assert r.status_code == 200
+    joined = [" ".join(a) for a in runner.calls]
+    assert any(" down" in s and " -v" not in s for s in joined)
+    assert c.get("/stacks/alfa", headers=H).status_code == 404
+
+
+def test_remove_with_purge_deletes_volumes(fleet):
+    c, runner = fleet
+    _create(c, "alfa")
+    r = c.delete("/stacks/alfa?purge=true", headers=H)
+    assert r.status_code == 200
+    joined = [" ".join(a) for a in runner.calls]
+    assert any("down -v" in s for s in joined)
+    # allocation is freed: the next stack reuses the port pair
+    j = _create(c, "beta").get_json()
+    assert j["vpn_endpoint"].endswith("11941/udp")
+
+
+def test_update_pulls_and_recreates(fleet):
+    c, runner = fleet
+    _create(c, "alfa")
+    assert c.post("/stacks/alfa/update", headers=H).status_code == 200
+    joined = [" ".join(a) for a in runner.calls]
+    assert any(" pull" in s for s in joined)

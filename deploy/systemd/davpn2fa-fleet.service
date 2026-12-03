@@ -1,0 +1,28 @@
+# davpn2fa-fleet — systemd unit (host-native deploy).
+# Trust model: the service runs as root (or a docker-group user) and talks
+# to the local daemon directly — no socket mounting, no container hop.
+# Install:
+#   cp deploy/systemd/davpn2fa-fleet.service /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now davpn2fa-fleet
+[Unit]
+Description=davpn2fa fleet control plane
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/davpn2fa-fleet
+ExecStart=/opt/davpn2fa-fleet/.venv/bin/gunicorn \
+    --bind 127.0.0.1:8400 --workers 2 fleet.app:create_app()
+EnvironmentFile=/opt/davpn2fa-fleet/.env
+Restart=on-failure
+RestartSec=5
+
+# fail-closed environment (same discipline as davpn2fa):
+#   FLEET_API_TOKEN   required, >= 32 random chars
+#   FLEET_DATA_DIR    /opt/davpn2fa-fleet/data
+#   OPENVPN_SERVER_IP the host's public IP (client profiles)
+
+[Install]
+WantedBy=multi-user.target

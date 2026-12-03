@@ -1,0 +1,24 @@
+# davpn2fa-fleet — the control plane, containerized.
+# It needs the HOST docker socket to provision tenant stacks.
+services:
+  fleet:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    image: davpn2fa-fleet:latest
+    container_name: davpn2fa-fleet
+    restart: unless-stopped
+    ports:
+      # loopback by default — TLS reverse proxy in front for remote use
+      - "127.0.0.1:${FLEET_PORT:-8400}:8400"
+    volumes:
+      # root-equivalent by necessity: this API provisions containers
+      - /var/run/docker.sock:/var/run/docker.sock
+      - fleet-data:/app/data
+    environment:
+      FLEET_API_TOKEN: "${FLEET_API_TOKEN}"
+      FLEET_DATA_DIR: /app/data
+      OPENVPN_SERVER_IP: "${OPENVPN_SERVER_IP:-}"
+
+volumes:
+  fleet-data:

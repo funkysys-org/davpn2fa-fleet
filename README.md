@@ -1,0 +1,92 @@
+# davpn2fa-fleet
+
+A control-plane API that runs **N isolated davpn2fa stacks on one
+server** — each with its own VPN port, admin UI port and tunnel subnet —
+and manages their users from a single authenticated surface.
+
+Pairs with [funkysys-org/davpn2fa](https://github.com/funkysys-org/davpn2fa):
+the tenant compose pulls the published multi-arch images from GHCR, so
+provisioning never builds anything.
+
+```
+FLEET API ── registry (SQLite: names, ports, subnets, status)
+   │  docker compose -p <tenant> …
+   ├── stack "alfa":   openvpn :11941/udp · admin UI :18081 · 10.8.0.0/24
+   ├── stack "beta":   openvpn :11942/udp · admin UI :18082 · 10.9.0.0/24
+   └── …cap: 20 stacks (registry-enforced)
+```
+
+## Endpoints (Bearer token on everything but /healthz)
+
+| Method | Route | Purpose |
+|---|---|---|
+| POST | `/stacks` `{name}` | allocate ports+subnet, write tenant compose/.env, `up -d`, **init-pki, restart** — returns admin credentials **once** |
+| GET | `/stacks` · `/stacks/<name>` | list / detail (status, ports, subnet) |
+| POST | `/stacks/<name>/start · /stop · /restart` | lifecycle |
+| POST | `/stacks/<name>/update` | `compose pull` + `up -d` (fresh GHCR images) |
+| DELETE | `/stacks/<name>?purge=true` | remove (purge **deletes volumes — irreversible**) |
+| POST | `/stacks/<name>/users` `{username, totp}` | `add-user` |
+| GET | `/stacks/<name>/users` | `list-users --json` |
+| DELETE | `/stacks/<name>/users/<username>` | `revoke-user` |
+| GET | `/stacks/<name>/users/<username>/qr.png` | TOTP QR (PNG + `X-Otpauth-URI`) |
+| GET | `/healthz` | open |
+
+## Quick start (docker)
+
+```bash
+cp .env.example .env   # set FLEET_API_TOKEN (python3 -c "import secrets; print(secrets.token_hex(32))")
+docker compose -f deploy/docker/compose.yml --env-file .env up -d --build
+```
+
+The API listens on `127.0.0.1:8400`. Put a TLS reverse proxy in front
+for remote use.
+
+## Quick start (systemd)
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt gunicorn
+cp .env.example .env && $EDITOR .env
+sudo cp deploy/systemd/davpn2fa-fleet.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now davpn2fa-fleet
+```
+
+(The unit assumes the repo at `/opt/davpn2fa-fleet` — adjust paths.
+No external database: the registry is local SQLite.)
+
+## Create a tenant
+
+```bash
+curl -X POST http://127.0.0.1:8400/stacks \
+     -H "Authorization: Bearer $FLEET_API_TOKEN" \
+     -H "Content-Type: application/json" -d '{"name": "alfa"}'
+```
+
+The response carries the VPN endpoint, the admin UI address and the
+stack admin credentials — **shown once; the fleet stores only hashes**.
+
+Then manage users of that stack through the same API — every call is
+`docker compose -p <tenant> exec -T openvpn <verb>`, the same verbs as
+the davpn2fa CLI, validated at the edge (usernames `[a-zA-Z0-9_-]{1,32}`,
+argv-only, no shell).
+
+## Security notes
+
+- This API is **root-equivalent**: it drives the docker daemon. Bind it
+  to loopback, front it with TLS + access controls, keep the token long.
+- Per-tenant admin UIs stay on `127.0.0.1` — same posture as davpn2fa.
+- Every mutation is scoped to whitelisted verbs; no arbitrary exec.
+- The SQLite registry holds allocations and status, never tenant secrets
+  (those live in each stack's 0600 `.env`).
+- Sealed/multi-tenant isolation is per compose project: separate
+  volumes, networks and processes; the only shared thing is the daemon.
+
+## Testing
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest tests/ -q
+```
+
+Unit tests run the whole API against a fake docker runner (asserting the
+exact argv choreography); container-level verification happens on the
+target server with a real stack (the maintainer's smoke).
