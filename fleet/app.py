@@ -13,7 +13,7 @@ import os
 import secrets
 
 from flasgger import Swagger
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, send_from_directory
 
 from . import registry, stacks, users
 from .docker_runner import DockerRunner
@@ -185,6 +185,14 @@ def create_app(config_overrides=None):
             return _err(str(exc), 404)
         except RuntimeError as exc:
             return _err(str(exc), 502)
+
+    # the console: a single self-contained page (no CDN, no build);
+    # it stores the token client-side and calls the API with it
+    @app.get("/")
+    def ui():
+        return send_from_directory(
+            os.path.join(os.path.dirname(__file__), "static"), "index.html"
+        )
 
     @app.get("/healthz")
     def healthz():

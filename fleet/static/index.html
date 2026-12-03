@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>davpn2fa-fleet — control plane</title>
+<style>
+  :root{
+    --bg:#101418; --panel:#171d23; --ink:#e8e4da; --mut:#8b98a3;
+    --line:#2a323a; --acc:#ffb454; --grn:#6fc98a; --red:#ff8175;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font:14px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  a{color:var(--acc)}
+  header{display:flex;justify-content:space-between;align-items:center;
+         gap:12px;flex-wrap:wrap;padding:14px 22px;
+         border-bottom:2px solid var(--line)}
+  h1{font-size:18px;margin:0}
+  h1 b{color:var(--acc)}
+  .dot{width:9px;height:9px;border-radius:50%;display:inline-block;
+       background:var(--red);margin-right:6px}
+  .dot.ok{background:var(--grn)}
+  main{max-width:1100px;margin:0 auto;padding:18px 22px 60px}
+  section{background:var(--panel);border:1px solid var(--line);
+          border-radius:8px;padding:16px 18px;margin:14px 0}
+  h2{font-size:12px;text-transform:uppercase;letter-spacing:.12em;
+     color:var(--mut);margin:0 0 10px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th{color:var(--mut);text-align:left;font-weight:600;font-size:11px;
+     text-transform:uppercase;letter-spacing:.08em;padding:6px 8px;
+     border-bottom:1px solid var(--line)}
+  td{padding:7px 8px;border-bottom:1px solid var(--line)}
+  input,select{background:var(--bg);color:var(--ink);border:1px solid var(--line);
+               border-radius:6px;padding:9px 10px;font:inherit;min-width:0}
+  button{background:var(--panel);color:var(--ink);border:1px solid var(--line);
+         border-radius:6px;padding:8px 13px;font:inherit;cursor:pointer}
+  button:hover{border-color:var(--acc);color:var(--acc)}
+  button.pri{background:var(--acc);border-color:var(--acc);color:#141414;
+             font-weight:700}
+  button.warn:hover{border-color:var(--red);color:var(--red)}
+  button.danger:hover{background:var(--red);border-color:var(--red);color:#141414}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0}
+  .chip{display:inline-block;padding:2px 9px;border-radius:20px;font-size:11px;
+        border:1px solid var(--line)}
+  .chip.running{color:var(--grn);border-color:var(--grn)}
+  .chip.stopped{color:var(--mut)}
+  .chip.error{color:var(--red);border-color:var(--red)}
+  .msg{font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;color:var(--mut);
+       white-space:pre-wrap;margin:8px 0}
+  .once{border:1px dashed var(--acc);border-radius:8px;padding:12px 14px;
+        margin:10px 0;font:13px ui-monospace,Menlo,Consolas,monospace;
+        white-space:pre-wrap;overflow-wrap:anywhere}
+  .muted{color:var(--mut)}
+  .hide{display:none}
+  #qrbox img{background:#fff;padding:6px;border-radius:6px;image-rendering:pixelated}
+</style>
+</head>
+<body>
+<header>
+  <h1><b>davpn2fa</b>-fleet <span class="muted">control plane</span></h1>
+  <div><span class="dot" id="healthdot"></span><span class="muted" id="healthtxt">checking…</span></div>
+</header>
+
+<main>
+  <!-- token gate -->
+  <section id="tokbox">
+    <h2>Fleet token</h2>
+    <div class="row">
+      <input type="password" id="tok" placeholder="FLEET_API_TOKEN" style="flex:1;min-width:240px">
+      <button class="pri" onclick="saveToken()">Use</button>
+    </div>
+    <p class="muted msg">Stored in this browser only (localStorage) and sent as
+    Authorization: Bearer on every call. The API refuses anything else.</p>
+  </section>
+
+  <!-- create -->
+  <section id="createbox" class="hide">
+    <h2>Create a stack</h2>
+    <div class="row">
+      <input id="c-name" placeholder="name (a-z 0-9 -)" style="width:180px">
+      <input id="c-routes" placeholder="OPENVPN_STATIC_ROUTES (optional, CIDR,CSV)"
+             style="flex:1;min-width:260px">
+      <button class="pri" onclick="create()">Create stack</button>
+    </div>
+    <div class="row">
+      <input id="c-dns1" placeholder="DNS1 (optional)" style="width:150px">
+      <input id="c-dns2" placeholder="DNS2 (optional)" style="width:150px">
+      <select id="c-proto"><option value="">proto: udp (default)</option>
+        <option value="udp">udp</option><option value="tcp">tcp</option></select>
+      <select id="c-keysize"><option value="">key: 4096 (default)</option>
+        <option>2048</option><option>3072</option><option>4096</option></select>
+    </div>
+    <div class="msg">env keys allowed: OPENVPN_STATIC_ROUTES, OPENVPN_DNS1/2,
+OPENVPN_PROTO, EASYRSA_KEY_SIZE, EASYRSA_CA_EXPIRE, EASYRSA_CERT_EXPIRE —
+everything fleet-managed (ports, subnet, credentials) is rejected.</div>
+    <div id="create-out"></div>
+  </section>
+
+  <!-- stacks -->
+  <section id="stacksbox" class="hide">
+    <h2>Stacks <button style="float:right" onclick="refresh()">↻</button></h2>
+    <table><thead><tr>
+      <th>NAME</th><th>STATUS</th><th>VPN</th><th>ADMIN UI</th><th>SUBNET</th><th>ACTIONS</th>
+    </tr></thead><tbody id="stackrows"></tbody></table>
+  </section>
+
+  <!-- users -->
+  <section id="usersbox" class="hide">
+    <h2>Users of <span id="u-name" style="color:var(--acc)"></span>
+        <button style="float:right" onclick="closeUsers()">close</button></h2>
+    <div class="row">
+      <input id="u-new" placeholder="username (a-zA-Z0-9_-)" style="width:220px">
+      <label><input type="checkbox" id="u-totp" checked> TOTP</label>
+      <button class="pri" onclick="addUser()">Add user</button>
+    </div>
+    <div id="qrbox"></div>
+    <table><thead><tr><th>USERNAME</th><th>CERT</th><th>TOTP</th><th>EXPIRES</th><th></th></tr></thead>
+      <tbody id="userrows"></tbody></table>
+    <div class="msg" id="u-msg"></div>
+  </section>
+
+  <div class="msg" id="global-msg"></div>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+let TOKEN = localStorage.getItem("fleet_token") || "";
+let CURRENT = null;
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, {
+    ...opts,
+    headers: { "Content-Type": "application/json", "Authorization": "Bearer " + TOKEN,
+               ...(opts.headers || {}) },
+  });
+  if (r.status === 401) { showToken(); throw new Error("unauthorized — set the fleet token"); }
+  const body = r.headers.get("content-type")?.includes("json") ? await r.json() : r;
+  if (!r.ok) throw new Error((body && body.error) || ("HTTP " + r.status));
+  return body;
+}
+
+function showToken() { $("tokbox").classList.remove("hide"); }
+function note(msg, err) {
+  const el = $("global-msg");
+  el.textContent = msg || "";
+  el.style.color = err ? "var(--red)" : "var(--mut)";
+}
+async function health() {
+  try {
+    const r = await fetch("/healthz");
+    $("healthdot").className = "dot ok";
+    $("healthtxt").textContent = "fleet ok · " + (await r.json()).stacks + " stacks";
+  } catch {
+    $("healthtxt").textContent = "fleet unreachable";
+  }
+}
+function saveToken() {
+  TOKEN = $("tok").value.trim();
+  localStorage.setItem("fleet_token", TOKEN);
+  boot();
+}
+function authed() {
+  if (!TOKEN) { showToken(); return false; }
+  $("tokbox").classList.add("hide");
+  return true;
+}
+async function refresh() {
+  const data = await api("/stacks");
+  const tb = $("stackrows");
+  tb.innerHTML = "";
+  for (const s of data.stacks) {
+    const tr = document.createElement("tr");
+    tr.innerHTML =
+      `<td><b>${s.name}</b></td><td><span class="chip ${s.status}">${s.status}</span></td>` +
+      `<td class="muted">:${s.vpn_port}/udp</td>` +
+      `<td class="muted"><a href="http://127.0.0.1:${s.web_port}" target="_blank">:${s.web_port}</a></td>` +
+      `<td class="muted">10.${s.subnet_n}.0.0/24</td><td></td>`;
+    const td = tr.lastElementChild;
+    for (const [label, fn, cls] of [
+      ["start", () => lifecycle(s.name, "start")],
+      ["stop", () => lifecycle(s.name, "stop")],
+      ["restart", () => lifecycle(s.name, "restart")],
+      ["update", () => lifecycle(s.name, "update")],
+      ["users", () => openUsers(s.name)],
+      ["remove", () => removeStack(s.name), "danger"],
+    ]) {
+      const b = document.createElement("button");
+      b.textContent = label; if (cls) b.className = cls;
+      b.onclick = fn; td.appendChild(b);
+    }
+    tb.appendChild(tr);
+  }
+}
+async function lifecycle(name, action) {
+  note(action + " " + name + "…");
+  await api(`/stacks/${name}/${action}`, { method: "POST" });
+  note(name + ": " + action + " done");
+  await refresh();
+}
+async function removeStack(name) {
+  if (!confirm(`Remove stack ${name}? (the compose project is stopped and removed)`)) return;
+  const purge = confirm(
+    "Also DELETE the volumes? They hold the CA private key and every " +
+    "TOTP seed — irreversible.\nOK = purge · Cancel = keep volumes");
+  await api(`/stacks/${name}?purge=${purge}`, { method: "DELETE" });
+  note(name + " removed" + (purge ? " (volumes purged)" : " (volumes kept)"));
+  if (CURRENT === name) closeUsers();
+  await refresh();
+}
+async function create() {
+  const env = {};
+  if ($("c-routes").value.trim()) env.OPENVPN_STATIC_ROUTES = $("c-routes").value.trim();
+  if ($("c-dns1").value.trim()) env.OPENVPN_DNS1 = $("c-dns1").value.trim();
+  if ($("c-dns2").value.trim()) env.OPENVPN_DNS2 = $("c-dns2").value.trim();
+  if ($("c-proto").value) env.OPENVPN_PROTO = $("c-proto").value;
+  if ($("c-keysize").value) env.EASYRSA_KEY_SIZE = $("c-keysize").value;
+  note("provisioning " + $("c-name").value + "… (init-pki included, ~20-40s)");
+  const j = await api("/stacks", {
+    method: "POST",
+    body: JSON.stringify({ name: $("c-name").value.trim(), env }),
+  });
+  $("create-out").innerHTML =
+    `<div class="once">STACK CREATED — credentials shown ONCE
+admin email:    ${j.admin_email}
+admin password: ${j.admin_password}
+vpn:  ${j.vpn_endpoint}
+ui:   ${j.admin_ui}</div>
+<p class="muted">store them now — the fleet keeps only the hash.</p>`;
+  $("c-name").value = ""; $("c-routes").value = "";
+  await refresh();
+}
+async function openUsers(name) {
+  CURRENT = name;
+  $("u-name").textContent = name;
+  $("usersbox").classList.remove("hide");
+  $("qrbox").innerHTML = "";
+  $("usersbox").scrollIntoView({ behavior: "smooth" });
+  const users = await api(`/stacks/${name}/users`);
+  const tb = $("userrows"); tb.innerHTML = "";
+  for (const u of users) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td><b>${u.username}</b></td><td class="muted">${u.cert}</td>` +
+      `<td class="muted">${u.totp}</td><td class="muted">${u.expires}</td><td></td>`;
+    const td = tr.lastElementChild;
+    if (u.totp === "configured") {
+      const b = document.createElement("button");
+      b.textContent = "QR";
+      b.onclick = () => showQR(name, u.username);
+      td.appendChild(b);
+    }
+    const d = document.createElement("button");
+    d.textContent = "revoke"; d.className = "warn";
+    d.onclick = () => revokeUser(name, u.username);
+    td.appendChild(d);
+    tb.appendChild(tr);
+  }
+}
+function closeUsers() { $("usersbox").classList.add("hide"); CURRENT = null; }
+async function addUser() {
+  const u = $("u-new").value.trim();
+  $("u-msg").textContent = "adding " + u + "… (keygen seconds)";
+  await api(`/stacks/${CURRENT}/users`, {
+    method: "POST", body: JSON.stringify({ username: u, totp: $("u-totp").checked }),
+  });
+  $("u-msg").textContent = u + " added";
+  $("u-new").value = "";
+  openUsers(CURRENT);
+}
+async function revokeUser(name, username) {
+  if (!confirm(`Revoke ${username}? The certificate is revoked and the user loses access.`)) return;
+  await api(`/stacks/${name}/users/${username}`, { method: "DELETE" });
+  openUsers(name);
+}
+async function showQR(name, username) {
+  const r = await fetch(`/stacks/${name}/users/${username}/qr.png`,
+    { headers: { Authorization: "Bearer " + TOKEN } });
+  if (!r.ok) throw new Error("QR failed: HTTP " + r.status);
+  const blob = await r.blob();
+  $("qrbox").innerHTML =
+    `<div class="once">TOTP for <b>${username}</b> — scan with the authenticator app` +
+    `<br><img src="${URL.createObjectURL(blob)}" width="180" height="180">` +
+    `<br><span class="muted">${r.headers.get("X-Otpauth-URI") || ""}</span></div>`;
+}
+async function boot() {
+  if (!authed()) return;
+  $("createbox").classList.remove("hide");
+  $("stacksbox").classList.remove("hide");
+  await health(); await refresh();
+}
+boot();
+</script>
+</body>
+</html>
