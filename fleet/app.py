@@ -12,6 +12,7 @@ import hmac
 import os
 import secrets
 
+from flasgger import Swagger
 from flask import Flask, jsonify, request
 
 from . import registry, stacks, users
@@ -27,6 +28,31 @@ def _err(msg: str, code: int):
 
 def create_app(config_overrides=None):
     app = Flask(__name__)
+    app.config["SWAGGER"] = {
+        "title": "davpn2fa-fleet",
+        "uiversion": 3,
+    }
+    Swagger(app, template={
+        "swagger": "2.0",
+        "info": {
+            "title": "davpn2fa-fleet",
+            "version": "0.1.0",
+            "description": (
+                "Control plane for N davpn2fa stacks on one server. "
+                "Bearer token on everything but /healthz. Tenant stacks "
+                "pull the published multi-arch images from GHCR."
+            ),
+        },
+        "securityDefinitions": {
+            "bearerAuth": {
+                "type": "apiKey",
+                "name": "Authorization",
+                "in": "header",
+                "description": "Authorization: Bearer <FLEET_API_TOKEN>",
+            }
+        },
+        "basePath": "/",
+    })
     app.config.update(
         FLEET_API_TOKEN=os.environ.get("FLEET_API_TOKEN", ""),
         FLEET_DATA_DIR=os.environ.get(
@@ -86,12 +112,43 @@ def create_app(config_overrides=None):
 
     @app.get("/healthz")
     def healthz():
+        """Fleet health + stack count (open, no token)
+        ---
+        tags: [meta]
+        responses:
+          200:
+            description: fleet alive
+        """
         n = len(registry.list_all(conn))
         return jsonify(status="ok", stacks=n)
 
     @app.post("/stacks")
     @require_token
     def create_stack():
+        """Provision a new davpn2fa stack (ports+subnet allocated, PKI
+        initialised automatically). Admin credentials are returned ONCE.
+        ---
+        tags: [stacks]
+        security:
+          - bearerAuth: []
+        parameters:
+          - in: body
+            name: body
+            required: true
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  example: alfa
+                  description: "[a-z0-9-]{3,24}, dns-safe"
+        responses:
+          200: {description: provisioned — credentials in the body, show once}
+          400: {description: invalid name}
+          409: {description: name taken, or fleet cap (20) reached}
+          502: {description: a docker step failed (stderr tail included)}
+        """
         body = request.get_json(silent=True) or {}
         try:
             name = registry.validate_name(body.get("name", ""))
@@ -115,11 +172,30 @@ def create_app(config_overrides=None):
     @app.get("/stacks")
     @require_token
     def list_stacks():
+        """List all stacks with allocations and status
+        ---
+        tags: [stacks]
+        security:
+          - bearerAuth: []
+        responses:
+          200: {description: the registry rows}
+        """
         return jsonify(stacks=registry.list_all(conn))
 
     @app.get("/stacks/<name>")
     @require_token
     def get_stack(name):
+        """One stack's registry row
+        ---
+        tags: [stacks]
+        security:
+          - bearerAuth: []
+        parameters:
+          - {in: path, name: name, required: true, type: string}
+        responses:
+          200: {description: the row}
+          404: {description: no such stack}
+        """
         st = _stack_or_404(name)
         return (
             jsonify(st) if st else _err("no such stack", 404)
@@ -149,6 +225,18 @@ def create_app(config_overrides=None):
     @app.post("/stacks/<name>/start")
     @require_token
     def start_stack(name):
+        """docker compose up -d
+        ---
+        tags: [lifecycle]
+        security:
+          - bearerAuth: []
+        parameters:
+          - {in: path, name: name, required: true, type: string}
+        responses:
+          200: {description: running}
+          404: {description: no such stack}
+          502: {description: docker failed}
+        """
         if _stack_or_404(name) is None:
             return _err("no such stack", 404)
         return _run_json(stacks.lifecycle, conn, runner(),
@@ -157,6 +245,17 @@ def create_app(config_overrides=None):
     @app.post("/stacks/<name>/stop")
     @require_token
     def stop_stack(name):
+        """docker compose stop
+        ---
+        tags: [lifecycle]
+        security:
+          - bearerAuth: []
+        parameters:
+          - {in: path, name: name, required: true, type: string}
+        responses:
+          200: {description: stopped}
+          404: {description: no such stack}
+        """
         if _stack_or_404(name) is None:
             return _err("no such stack", 404)
         return _run_json(stacks.lifecycle, conn, runner(),
@@ -165,6 +264,17 @@ def create_app(config_overrides=None):
     @app.post("/stacks/<name>/restart")
     @require_token
     def restart_stack(name):
+        """docker compose restart
+        ---
+        tags: [lifecycle]
+        security:
+          - bearerAuth: []
+        parameters:
+          - {in: path, name: name, required: true, type: string}
+        responses:
+          200: {description: restarted}
+          404: {description: no such stack}
+        """
         if _stack_or_404(name) is None:
             return _err("no such stack", 404)
         return _run_json(stacks.lifecycle, conn, runner(),
@@ -173,6 +283,17 @@ def create_app(config_overrides=None):
     @app.post("/stacks/<name>/update")
     @require_token
     def update_stack(name):
+        """compose pull + up -d — refresh the tenant to the newest GHCR images
+        ---
+        tags: [lifecycle]
+        security:
+          - bearerAuth: []
+        parameters:
+          - {in: path, name: name, required: true, type: string}
+        responses:
+          200: {description: updated}
+          404: {description: no such stack}
+        """
         if _stack_or_404(name) is None:
             return _err("no such stack", 404)
         return _run_json(
@@ -182,6 +303,19 @@ def create_app(config_overrides=None):
     @app.delete("/stacks/<name>")
     @require_token
     def remove_stack(name):
+        """Remove the stack. ?purge=true also DELETES volumes (PKI + TOTP
+        seeds — irreversible).
+        ---
+        tags: [stacks]
+        security:
+          - bearerAuth: []
+        parameters:
+          - {in: path, name: name, required: true, type: string}
+          - {in: query, name: purge, type: boolean, required: false}
+        responses:
+          200: {description: removed (volumes_purged reported)}
+          404: {description: no such stack}
+        """
         if _stack_or_404(name) is None:
             return _err("no such stack", 404)
         purge = request.args.get("purge", "false").lower() == "true"
@@ -197,6 +331,28 @@ def create_app(config_overrides=None):
     @app.post("/stacks/<name>/users")
     @require_token
     def add_user(name):
+        """add-user inside the tenant's openvpn container
+        ---
+        tags: [users]
+        security:
+          - bearerAuth: []
+        parameters:
+          - {in: path, name: name, required: true, type: string}
+          - in: body
+            name: body
+            required: true
+            schema:
+              type: object
+              required: [username]
+              properties:
+                username: {type: string, example: alice}
+                totp: {type: boolean, default: true}
+        responses:
+          200: {description: user added}
+          400: {description: "invalid username ([a-zA-Z0-9_-]{1,32})"}
+          404: {description: no such stack}
+          502: {description: add-user failed}
+        """
         if _stack_or_404(name) is None:
             return _err("no such stack", 404)
         body = request.get_json(silent=True) or {}
@@ -208,6 +364,18 @@ def create_app(config_overrides=None):
     @app.get("/stacks/<name>/users")
     @require_token
     def list_users(name):
+        """list-users --json from the tenant container
+        ---
+        tags: [users]
+        security:
+          - bearerAuth: []
+        parameters:
+          - {in: path, name: name, required: true, type: string}
+        responses:
+          200: {description: [{username, cert, totp, expires}]}
+          404: {description: no such stack}
+          502: {description: image without the --json flag, or docker failed}
+        """
         if _stack_or_404(name) is None:
             return _err("no such stack", 404)
         return run_or_fail(users.list_users, conn, runner(), name)
@@ -215,6 +383,20 @@ def create_app(config_overrides=None):
     @app.delete("/stacks/<name>/users/<username>")
     @require_token
     def revoke_user(name, username):
+        """revoke-user inside the tenant container
+        ---
+        tags: [users]
+        security:
+          - bearerAuth: []
+        parameters:
+          - {in: path, name: name, required: true, type: string}
+          - {in: path, name: username, required: true, type: string}
+        responses:
+          200: {description: revoked}
+          400: {description: invalid username}
+          404: {description: no such stack}
+          502: {description: revoke-user failed}
+        """
         if _stack_or_404(name) is None:
             return _err("no such stack", 404)
         return run_or_fail(users.revoke_user, conn, runner(), name, username)
@@ -222,6 +404,20 @@ def create_app(config_overrides=None):
     @app.get("/stacks/<name>/users/<username>/qr.png")
     @require_token
     def user_qr(name, username):
+        """TOTP QR for a user — PNG image + X-Otpauth-URI header
+        ---
+        tags: [users]
+        security:
+          - bearerAuth: []
+        produces: [image/png]
+        parameters:
+          - {in: path, name: name, required: true, type: string}
+          - {in: path, name: username, required: true, type: string}
+        responses:
+          200: {description: the QR (PNG)}
+          404: {description: no such stack, or user has no TOTP}
+          502: {description: docker failed}
+        """
         if _stack_or_404(name) is None:
             return _err("no such stack", 404)
         try:
