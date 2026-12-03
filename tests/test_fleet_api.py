@@ -222,3 +222,88 @@ def test_production_app_boots_with_a_real_runner_registered(tmp_path):
         }
     )
     assert isinstance(app.extensions["fleet_runner"], DockerRunner)
+
+
+# ── passthrough env at create (SCATOLA.. er, FLEET-MANAGED discipline) ──────
+
+
+def test_create_passes_static_routes_into_the_tenant_env(fleet):
+    c, _ = fleet
+    r = c.post(
+        "/stacks",
+        json={
+            "name": "alfa",
+            "env": {"OPENVPN_STATIC_ROUTES": "10.20.0.0/16,192.168.7.0/24"},
+        },
+        headers=H,
+    )
+    assert r.status_code == 200, r.get_data(as_text=True)
+    j = r.get_json()
+    assert j["env_applied"]["OPENVPN_STATIC_ROUTES"] == "10.20.0.0/16,192.168.7.0/24"
+
+    env_path = next(
+        p for p in __import__("pathlib").Path(
+            c.application.config["FLEET_DATA_DIR"], "stacks", "alfa"
+        ).iterdir() if p.name == ".env"
+    )
+    env = env_path.read_text()
+    assert "OPENVPN_STATIC_ROUTES='10.20.0.0/16,192.168.7.0/24'" in env
+    # the compose template references it, so the container actually gets it
+    compose = (__import__("pathlib").Path(
+        c.application.config["FLEET_DATA_DIR"], "stacks", "alfa",
+        "docker-compose.yml").read_text())
+    assert "OPENVPN_STATIC_ROUTES" in compose
+
+
+def test_create_rejects_bare_ip_and_bad_cidr(fleet):
+    c, _ = fleet
+    for bad in ("10.1.2.3", "300.1.2.3/8", "not-a-route"):
+        r = c.post(
+            "/stacks",
+            json={"name": "alfa", "env": {"OPENVPN_STATIC_ROUTES": bad}},
+            headers=H,
+        )
+        assert r.status_code == 400, bad
+        assert "CIDR" in r.get_json()["error"] or "bare IP" in r.get_json()["error"]
+    # nothing was allocated on failure
+    assert c.get("/stacks", headers=H).get_json()["stacks"] == []
+
+
+def test_create_rejects_unknown_and_protected_env_keys(fleet):
+    c, _ = fleet
+    r = c.post(
+        "/stacks", json={"name": "alfa", "env": {"I_AM_FREE": "1"}}, headers=H
+    )
+    assert r.status_code == 400
+    assert "not supported" in r.get_json()["error"]
+    r = c.post(
+        "/stacks", json={"name": "alfa", "env": {"VPN_PORT": "1"}}, headers=H
+    )
+    assert r.status_code == 400
+    assert "fleet-managed" in r.get_json()["error"]
+
+
+def test_create_validates_proto_dns_keysize(fleet):
+    c, _ = fleet
+    ok = c.post(
+        "/stacks",
+        json={"name": "alfa",
+              "env": {"OPENVPN_PROTO": "tcp",
+                      "OPENVPN_DNS1": "9.9.9.9",
+                      "EASYRSA_KEY_SIZE": "2048"}},
+        headers=H,
+    )
+    assert ok.status_code == 200
+    bad = c.post(
+        "/stacks",
+        json={"name": "beta", "env": {"OPENVPN_PROTO": "icmp"}},
+        headers=H,
+    )
+    assert bad.status_code == 400
+
+
+def test_create_without_env_unchanged(fleet):
+    c, _ = fleet
+    r = _create(c, "alfa")
+    assert r.status_code == 200
+    assert r.get_json()["env_applied"] == {}

@@ -19,6 +19,82 @@ from . import registry, stacks, users
 from .docker_runner import DockerRunner
 
 KNOWN_WEAK = {"change-me", "change-me-in-production", "test-token"}
+
+# SCATOLA-style passthrough: the ONLY tenant env keys a create request
+# may set (everything fleet-managed — ports, subnet, admin creds,
+# API_TOKEN, FLASK_SECRET_KEY — is protected and never overridable).
+PASSTHROUGH_KEYS = {
+    "OPENVPN_STATIC_ROUTES",
+    "OPENVPN_DNS1",
+    "OPENVPN_DNS2",
+    "OPENVPN_PROTO",
+    "EASYRSA_KEY_SIZE",
+    "EASYRSA_CA_EXPIRE",
+    "EASYRSA_CERT_EXPIRE",
+}
+FLEET_MANAGED = {
+    "STACK", "VPN_PORT", "WEBAPP_PORT", "VPN_NETWORK", "SERVER_IP",
+    "ADMIN_EMAIL", "ADMIN_PASSWORD", "ADMIN_PASSWORD_HASH",
+    "API_TOKEN", "FLASK_SECRET_KEY",
+}
+
+
+def _validate_passthrough(env):
+    """Returns the cleaned passthrough dict or raises ValueError with
+    an honest message. Format checks mirror davpn2fa's documented
+    semantics — split-tunnel routes must be real CIDR networks (the
+    appliance merely WARNS on bad ones; the fleet refuses at the edge)."""
+    import ipaddress
+
+    if env is None:
+        return {}
+    if not isinstance(env, dict):
+        raise ValueError("env must be an object of key=value strings")
+    out = {}
+    for key, value in env.items():
+        if key in FLEET_MANAGED:
+            raise ValueError(f"'{key}' is fleet-managed and cannot be set")
+        if key not in PASSTHROUGH_KEYS:
+            raise ValueError(
+                f"env key '{key}' is not supported — allowed: "
+                + ", ".join(sorted(PASSTHROUGH_KEYS))
+            )
+        if not isinstance(value, (str, int)) or isinstance(value, bool):
+            raise ValueError(f"env '{key}' must be a string or number")
+        value = str(value).strip()
+        if not value or "\n" in value or len(value) > 500:
+            raise ValueError(f"env '{key}' has an invalid value")
+        if key == "OPENVPN_STATIC_ROUTES":
+            for item in value.split(","):
+                item = item.strip()
+                if "/" not in item:
+                    raise ValueError(
+                        f"static route '{item}' is not a CIDR network — "
+                        "bare IPs cannot be static routes (use x.x.x.x/prefix)"
+                    )
+                try:
+                    net = ipaddress.ip_network(item)
+                except ValueError:
+                    raise ValueError(
+                        f"static route '{item}' is not a valid CIDR"
+                    ) from None
+                if not (8 <= net.prefixlen <= 32):
+                    raise ValueError(
+                        f"static route '{item}': prefix must be /8../32"
+                    )
+        elif key == "OPENVPN_PROTO":
+            if value.lower() not in ("udp", "tcp"):
+                raise ValueError("OPENVPN_PROTO must be udp or tcp")
+            value = value.lower()
+        elif key in ("OPENVPN_DNS1", "OPENVPN_DNS2"):
+            ipaddress.IPv4Address(value)  # raises on garbage
+        elif key == "EASYRSA_KEY_SIZE" and value not in ("2048", "3072", "4096"):
+            raise ValueError("EASYRSA_KEY_SIZE must be 2048, 3072 or 4096")
+        elif key in ("EASYRSA_CA_EXPIRE", "EASYRSA_CERT_EXPIRE"):
+            if not value.isdigit() or int(value) < 1:
+                raise ValueError(f"env '{key}' must be a positive integer")
+        out[key] = value
+    return out
 TOKEN_MIN_LEN = 32
 
 
@@ -155,12 +231,14 @@ def create_app(config_overrides=None):
         except ValueError as exc:
             return _err(str(exc), 400)
         try:
+            passthrough = _validate_passthrough(body.get("env"))
             alloc = registry.allocate(conn, name)
-        except RuntimeError as exc:
-            return _err(str(exc), 409)
+        except (ValueError, RuntimeError) as exc:
+            return _err(str(exc), 400 if isinstance(exc, ValueError) else 409)
         return run_or_fail(
             stacks.create, conn, runner(), app.config["FLEET_DATA_DIR"],
             name, alloc, app.config.get("OPENVPN_SERVER_IP", ""),
+            passthrough,
         )
 
     def _stack_or_404(name):

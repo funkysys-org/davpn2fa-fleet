@@ -43,8 +43,13 @@ services:
       OPENVPN_PORT: "${{VPN_PORT}}"
       OPENVPN_NETWORK: "${{VPN_NETWORK}}"
       OPENVPN_NETMASK: "255.255.255.0"
-      OPENVPN_DNS1: "1.1.1.1"
-      OPENVPN_DNS2: "8.8.4.4"
+      OPENVPN_DNS1: "${{OPENVPN_DNS1:-1.1.1.1}}"
+      OPENVPN_DNS2: "${{OPENVPN_DNS2:-8.8.4.4}}"
+      OPENVPN_PROTO: "${{OPENVPN_PROTO:-udp}}"
+      OPENVPN_STATIC_ROUTES: "${{OPENVPN_STATIC_ROUTES:-}}"
+      EASYRSA_KEY_SIZE: "${{EASYRSA_KEY_SIZE:-4096}}"
+      EASYRSA_CA_EXPIRE: "${{EASYRSA_CA_EXPIRE:-3650}}"
+      EASYRSA_CERT_EXPIRE: "${{EASYRSA_CERT_EXPIRE:-825}}"
     logging:
       driver: json-file
       options:
@@ -91,9 +96,10 @@ def _write_env(path: str, creds: dict):
     os.chmod(path, 0o600)
 
 
-def mint_credentials(name: str, alloc: dict, server_ip: str) -> dict:
+def mint_credentials(name: str, alloc: dict, server_ip: str,
+                     passthrough: dict | None = None) -> dict:
     password = secrets.token_urlsafe(14)
-    return {
+    creds = {
         "STACK": name,
         "VPN_PORT": alloc["vpn_port"],
         "WEBAPP_PORT": alloc["web_port"],
@@ -105,6 +111,8 @@ def mint_credentials(name: str, alloc: dict, server_ip: str) -> dict:
         "API_TOKEN": secrets.token_hex(32),
         "FLASK_SECRET_KEY": secrets.token_urlsafe(48),
     }
+    creds.update(passthrough or {})
+    return creds
 
 
 def _compose_cmd(runner, name: str, data_dir: str, *args: str):
@@ -113,13 +121,13 @@ def _compose_cmd(runner, name: str, data_dir: str, *args: str):
 
 
 def create(conn, runner, data_dir: str, name: str, alloc: dict,
-           server_ip: str) -> dict:
+           server_ip: str, passthrough: dict | None = None) -> dict:
     """Provision a tenant: files -> up -> init-pki -> restart -> running.
 
     Any docker failure marks the stack 'error' in the registry and
     surfaces the daemon's stderr — never a silent half-created stack.
     """
-    creds = mint_credentials(name, alloc, server_ip)
+    creds = mint_credentials(name, alloc, server_ip, passthrough)
     d = stack_dir(data_dir, name)
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, "docker-compose.yml"), "w") as fh:
@@ -149,6 +157,7 @@ def create(conn, runner, data_dir: str, name: str, alloc: dict,
         "subnet": VPN_NETWORK_FMT.format(n=alloc["subnet_n"]),
         "admin_email": creds["ADMIN_EMAIL"],
         "admin_password": creds["ADMIN_PASSWORD"],  # show ONCE
+        "env_applied": dict(passthrough or {}),
         "note": "store the password now — it is not retrievable from the fleet",
     }
 
