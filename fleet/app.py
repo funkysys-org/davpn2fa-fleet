@@ -497,6 +497,26 @@ def create_app(config_overrides=None):
             return _err("no such stack", 404)
         return run_or_fail(users.revoke_user, conn, runner(), name, username)
 
+    @app.get("/stacks/<name>/users/<username>/ovpn")
+    @require_token
+    def user_ovpn(name, username):
+        if _stack_or_404(name) is None:
+            return _err("no such stack", 404)
+        try:
+            content = users.user_ovpn(conn, runner(), name, username)
+        except ValueError as exc:
+            return _err(str(exc), 400)
+        except FileNotFoundError as exc:
+            return _err(str(exc), 404)
+        except RuntimeError as exc:
+            return _err(str(exc), 502)
+        resp = app.response_class(content, mimetype="application/x-openvpn-profile")
+        resp.headers["Content-Disposition"] = (
+            f'attachment; filename="{username}.ovpn"'
+        )
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
     @app.get("/stacks/<name>/users/<username>/qr.png")
     @require_token
     def user_qr(name, username):

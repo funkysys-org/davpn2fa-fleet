@@ -253,6 +253,10 @@ async function openUsers(name) {
     tr.innerHTML = `<td><b>${u.username}</b></td><td class="muted">${u.cert}</td>` +
       `<td class="muted">${u.totp}</td><td class="muted">${u.expires}</td><td></td>`;
     const td = tr.lastElementChild;
+    const o = document.createElement("button");
+    o.textContent = "OVPN";
+    o.onclick = () => downloadOvpn(name, u.username);
+    td.appendChild(o);
     if (u.totp === "configured") {
       const b = document.createElement("button");
       b.textContent = "QR";
@@ -275,12 +279,25 @@ async function addUser() {
   });
   $("u-msg").textContent = u + " added";
   $("u-new").value = "";
-  openUsers(CURRENT);
+  await openUsers(CURRENT);
+  if ($("u-totp").checked) showQR(CURRENT, u);
 }
 async function revokeUser(name, username) {
   if (!confirm(`Revoke ${username}? The certificate is revoked and the user loses access.`)) return;
   await api(`/stacks/${name}/users/${username}`, { method: "DELETE" });
   openUsers(name);
+}
+async function downloadOvpn(name, username) {
+  const r = await fetch(`/stacks/${name}/users/${username}/ovpn`,
+    { headers: { Authorization: "Bearer " + TOKEN } });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "download failed");
+  const blob = await r.blob();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = username + ".ovpn";
+  a.click();
+  URL.revokeObjectURL(a.href);
+  note(username + ".ovpn downloaded — it IS the credential: store it safely");
 }
 async function showQR(name, username) {
   const r = await fetch(`/stacks/${name}/users/${username}/qr.png`,

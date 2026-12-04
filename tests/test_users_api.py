@@ -190,3 +190,33 @@ def test_user_routes_on_unknown_stack_404(fleet):
     assert c.post(
         "/stacks/ghost/users", json={"username": "x"}, headers=H
     ).status_code == 404
+
+
+def test_user_ovpn_download(fleet):
+    c, runner = fleet
+    _mkstack(c, "alfa")
+    profile = "client\ndev tun\nremote 203.0.113.10 11941\n<ca>…</ca>\n"
+    runner.queue(
+        lambda argv: "cat" in argv and any("clients/alice.ovpn" in str(a) for a in argv),
+        returncode=0,
+        stdout=profile,
+    )
+    r = c.get("/stacks/alfa/users/alice/ovpn", headers=H)
+    assert r.status_code == 200
+    assert r.mimetype == "application/x-openvpn-profile"
+    assert "attachment" in r.headers["Content-Disposition"]
+    assert "alice.ovpn" in r.headers["Content-Disposition"]
+    assert r.data == profile.encode()
+
+
+def test_user_ovpn_missing_404(fleet):
+    c, runner = fleet
+    _mkstack(c, "alfa")
+    runner.queue(
+        lambda argv: "cat" in argv,
+        returncode=1,
+        stderr="No such file",
+    )
+    r = c.get("/stacks/alfa/users/bob/ovpn", headers=H)
+    assert r.status_code == 404
+    assert "profile" in r.get_json()["error"]
