@@ -64,6 +64,17 @@ sudo systemctl daemon-reload && sudo systemctl enable --now davpn2fa-fleet
 No external database: the registry is local SQLite at
 `$FLEET_DATA_DIR`.)
 
+**Non-root service**: the unit can run as a dedicated user with
+docker-group rights instead of root — `NET_ADMIN`/`NET_RAW` are
+*container* capabilities the daemon grants at creation; the fleet
+only needs the docker socket. Setup: `useradd -r -s
+/usr/sbin/nologin fleet && usermod -aG docker fleet && chown -R
+fleet:fleet /opt/davpn2fa-fleet`, then uncomment `User/Group/
+SupplementaryGroups` in the unit. Honest caveat: docker-group
+membership is still root-equivalent (a socket client can mount `/`
+into a container), so this is process hygiene for the service's own
+file access — the real boundary stays loopback + TLS + token.
+
 Operate: `journalctl -u davpn2fa-fleet -f` for logs. After ANY `.env`
 change, `sudo systemctl restart davpn2fa-fleet` — the unit reads the
 `EnvironmentFile` only at start; verify what the process actually

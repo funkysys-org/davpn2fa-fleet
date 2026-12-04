@@ -12,6 +12,18 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=root
+# Non-root variant (works: NET_ADMIN/NET_RAW are CONTAINER capabilities
+# granted by the daemon — the fleet only needs the docker SOCKET):
+#   useradd -r -m -d /opt/davpn2fa-fleet -s /usr/sbin/nologin fleet
+#   usermod -aG docker fleet && chown -R fleet:fleet /opt/davpn2fa-fleet
+# then uncomment:
+#User=fleet
+#Group=fleet
+#SupplementaryGroups=docker
+# NOTE: docker-group membership is still root-EQUIVALENT (a socket
+# client can mount / into a container) — this is process hygiene for
+# the service's own file access, not a security boundary. The boundary
+# stays: loopback bind + TLS proxy + token.
 WorkingDirectory=/opt/davpn2fa-fleet
 ExecStart=/opt/davpn2fa-fleet/.venv/bin/gunicorn \
     --bind 127.0.0.1:8400 --workers 2 fleet.app:create_app()
