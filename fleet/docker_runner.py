@@ -25,10 +25,18 @@ class DockerRunner:
         return self.compose(project, "exec", "-T", service, *args, timeout=timeout)
 
     def run(self, argv, timeout: int = None):
-        return subprocess.run(
-            argv, capture_output=True, text=True,
-            timeout=timeout or self.DEFAULT_TIMEOUT, check=False
-        )
+        try:
+            return subprocess.run(
+                argv, capture_output=True, text=True,
+                timeout=timeout or self.DEFAULT_TIMEOUT, check=False
+            )
+        except subprocess.TimeoutExpired as exc:
+            # convert at the seam: the fleet answers 502 with the honest
+            # step context, never an unhandled 500
+            raise RuntimeError(
+                f"command timed out after {exc.timeout}s: "
+                f"{' '.join(argv[:8])}"
+            ) from None
 
 
 class FakeRunner:
