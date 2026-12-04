@@ -63,6 +63,8 @@
   .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0}
   .chip{display:inline-block;padding:2px 9px;border-radius:20px;font-size:11px;
         border:1px solid var(--line)}
+  .chip.provisioning{background:var(--acc);color:#14161a;animation:pulse 1.2s infinite}
+  @keyframes pulse{50%{opacity:.55}}
   .chip.running{color:var(--grn);border-color:var(--grn)}
   .chip.stopped{color:var(--mut)}
   .chip.error{color:var(--red);border-color:var(--red)}
@@ -229,18 +231,67 @@ async function refresh() {
     tb.appendChild(tr);
   }
 }
-async function showLogs(name) {
-  $("log-title").textContent = name + " — logs (last 200 lines)";
+async function showLogView(title, url) {
+  $("log-title").textContent = title;
   $("log-body").textContent = "loading…";
   $("logview").classList.remove("hidden");
   try {
-    const r = await fetch(`/stacks/${name}/logs`,
+    const r = await fetch(url,
       { headers: { Authorization: "Bearer " + TOKEN } });
     const text = await r.text();
     $("log-body").textContent = r.ok ? text : ("error: " + text);
   } catch (e) {
     $("log-body").textContent = "fetch failed: " + e.message;
   }
+}
+function showLogs(name) {
+  return showLogView(name + " — logs (last 200 lines)",
+                     `/stacks/${name}/logs`);
+}
+function showProvision(name) {
+  return showLogView(name + " — provisioning log",
+                     `/stacks/${name}/provision`);
+}
+const sleep = (ms) => new Promise(res => setTimeout(res, ms));
+async function pollProvision(name, webapp) {
+  const box = $("create-out");
+  const t0 = Date.now();
+  for (let i = 0; i < 600; i++) {   // up to ~30 min
+    await sleep(3000);
+    let st;
+    try {
+      st = await api(`/stacks/${name}`);
+    } catch (e) { continue; }
+    const secs = Math.round((Date.now() - t0) / 1000);
+    if (st.status === "running") {
+      box.innerHTML = `<div class="once">STACK ${name} IS RUNNING (${secs}s)</div>`;
+      if (webapp) {
+        const r = await fetch(`/stacks/${name}/credentials`,
+          { headers: { Authorization: "Bearer " + TOKEN } });
+        const c = await r.json().catch(() => ({}));
+        if (r.ok) {
+          box.innerHTML = `<div class="once">STACK RUNNING — credentials shown ONCE
+admin email:    ${c.admin_email}
+admin password: ${c.admin_password}
+ui:   ${c.admin_ui}</div>
+<p class="muted">store them now — plaintext is deleted at first fetch.</p>`;
+        }
+      }
+      note(name + " is running");
+      await refresh();
+      return;
+    }
+    if (st.status === "error") {
+      box.innerHTML = `<div class="once" style="color:var(--red)">PROVISIONING FAILED
+${st.last_error || "see the provisioning log"}</div>
+<p class="muted"><a href="#" onclick="showProvision('${name}');return false">open the provisioning log</a></p>`;
+      note(name + " provisioning FAILED");
+      await refresh();
+      return;
+    }
+    box.innerHTML = `<div class="once">PROVISIONING ${name} — ${st.status} (${secs}s)…</div>`;
+  }
+  note(name + " still provisioning — refresh the table later");
 }
 function ask(msg, opts = {}) {
   return new Promise((resolve) => {
@@ -324,6 +375,12 @@ async function create() {
       name: $("c-name").value.trim(), env, webapp: $("c-webapp").checked,
     }),
   });
+  if (j.status === "provisioning") {
+    $("c-name").value = ""; $("c-routes").value = "";
+    $("create-out").innerHTML = `<div class="once">ACCEPTED — provisioning ${j.name} in the background…</div>`;
+    await pollProvision(j.name, j.webapp);
+    return;
+  }
   $("create-out").innerHTML = j.webapp
     ? `<div class="once">STACK CREATED — credentials shown ONCE
 admin email:    ${j.admin_email}

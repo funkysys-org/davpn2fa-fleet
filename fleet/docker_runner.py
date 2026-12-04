@@ -1,3 +1,4 @@
+from collections import deque
 """Docker runner — the seam between the fleet API and the host daemon.
 
 Every container operation goes through Runner.run(argv). Unit tests
@@ -6,6 +7,7 @@ ever — argv lists only (injection-proof by construction).
 """
 
 import subprocess
+import threading
 
 
 class DockerRunner:
@@ -23,6 +25,38 @@ class DockerRunner:
     def exec(self, project: str, service: str, *args: str, timeout: int = None):
         # -T: no TTY — an API is not a terminal
         return self.compose(project, "exec", "-T", service, *args, timeout=timeout)
+
+    def stream(self, argv, sink, timeout: int = None):
+        """Run argv, feed every stdout line (stderr merged) to sink.
+        Same timeout semantics as run(): an overrun kills the process
+        and raises RuntimeError with the elapsed budget."""
+        budget = timeout or self.DEFAULT_TIMEOUT
+        proc = subprocess.Popen(
+            argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, bufsize=1,
+        )
+        state = {"overrun": False}
+
+        def _kill():
+            state["overrun"] = True
+            proc.kill()
+
+        watchdog = threading.Timer(budget, _kill)
+        watchdog.start()
+        try:
+            for line in proc.stdout:
+                text = line.rstrip("\n")
+                sink(text)
+        finally:
+            watchdog.cancel()
+            proc.wait()
+        if state["overrun"]:
+            raise RuntimeError(
+                f"command timed out after {budget}s: "
+                f"{' '.join(argv[:8])}"
+            )
+        out = subprocess.CompletedProcess(argv, proc.returncode)
+        return out
 
     def run(self, argv, timeout: int = None):
         try:
@@ -67,6 +101,14 @@ class FakeRunner:
 
     def exec(self, project, service, *args, timeout=None):
         return self.compose(project, "exec", "-T", service, *args)
+
+    def stream(self, argv, sink, timeout=None):
+        self.calls.append(list(argv))
+        proc = self._respond(argv)
+        out = (proc.stdout or "") + (proc.stderr or "")
+        for line in out.splitlines():
+            sink(line)
+        return proc
 
     def run(self, argv, timeout=None):
         self.calls.append(list(argv))

@@ -9,6 +9,7 @@ Fail-loud boot (the davpn2fa philosophy, inherited):
 
 import functools
 import hmac
+import json
 import os
 import secrets
 
@@ -135,6 +136,10 @@ def create_app(config_overrides=None):
             "FLEET_DATA_DIR", os.path.join(os.getcwd(), "data")
         ),
         OPENVPN_SERVER_IP=os.environ.get("OPENVPN_SERVER_IP", ""),
+        FLEET_PROVISION_SYNC=os.environ.get("FLEET_PROVISION_SYNC", "") == "1",
+        FLEET_INIT_PKI_TIMEOUT=int(
+            os.environ.get("FLEET_INIT_PKI_TIMEOUT", "1800")
+        ),
     )
     if config_overrides:
         app.config.update(config_overrides)
@@ -281,10 +286,18 @@ def create_app(config_overrides=None):
             alloc = registry.allocate(conn, name, with_webapp=with_webapp)
         except (ValueError, RuntimeError) as exc:
             return _err(str(exc), 400 if isinstance(exc, ValueError) else 409)
-        return run_or_fail(
-            stacks.create, conn, runner(), app.config["FLEET_DATA_DIR"],
-            name, alloc, server_ip, passthrough, with_webapp,
-        )
+        if app.config.get("FLEET_PROVISION_SYNC"):
+            # compatibility mode: provisioning inline, credentials in the
+            # response (the pre-async behaviour; tests use it too)
+            return run_or_fail(
+                stacks.create, conn, runner(), app.config["FLEET_DATA_DIR"],
+                name, alloc, server_ip, passthrough, with_webapp,
+            )
+        return jsonify(stacks.start_provisioning(
+            runner(), app.config["FLEET_DATA_DIR"], name, alloc,
+            server_ip, passthrough, with_webapp,
+            init_pki_timeout=app.config["FLEET_INIT_PKI_TIMEOUT"],
+        )), 202
 
     def _stack_or_404(name):
         st = registry.get(conn, name)
@@ -331,6 +344,75 @@ def create_app(config_overrides=None):
             app.config["FLEET_DATA_DIR"], name
         )
         return jsonify(st)
+
+    @app.get("/stacks/<name>/credentials")
+    @require_token
+    def stack_credentials(name):
+        """Show-ONCE admin credentials (fetched after provisioning)
+        ---
+        tags: [stacks]
+        security:
+          - bearerAuth: []
+        parameters:
+          - {in: path, name: name, required: true, type: string}
+        responses:
+          200: {description: the credentials — first fetch only}
+          404: {description: no such stack / vpn-only / already revealed}
+          409: {description: stack not running (yet)}
+        """
+        st = _stack_or_404(name)
+        if st is None:
+            return _err("no such stack", 404)
+        if st["status"] != "running":
+            return _err(
+                f"stack is '{st['status']}' — credentials are available "
+                "only once the stack is running", 409
+            )
+        if not st["webapp"]:
+            return _err("vpn-only stack — there are no webapp credentials", 404)
+        if st["creds_revealed"]:
+            return _err(
+                "credentials already revealed — shown once, not stored "
+                "in plaintext; reset by recreating the stack", 410
+            )
+        cpath = os.path.join(
+            stacks.stack_dir(app.config["FLEET_DATA_DIR"], name),
+            stacks.CREDS_FILE,
+        )
+        if not os.path.exists(cpath):
+            return _err("credentials file missing", 404)
+        with open(cpath) as fh:
+            data = json.load(fh)
+        registry.mark_credentials_revealed(conn, name)
+        os.remove(cpath)  # plaintext gone at first fetch
+        return jsonify(data)
+
+    @app.get("/stacks/<name>/provision")
+    @require_token
+    def stack_provision_log(name):
+        """The provisioning log (init-pki output streamed live)
+        ---
+        tags: [stacks]
+        security:
+          - bearerAuth: []
+        parameters:
+          - {in: path, name: name, required: true, type: string}
+        responses:
+          200: {description: provisioning log text}
+          404: {description: no such stack or no provisioning ran}
+        """
+        if _stack_or_404(name) is None:
+            return _err("no such stack", 404)
+        ppath = os.path.join(
+            stacks.stack_dir(app.config["FLEET_DATA_DIR"], name),
+            stacks.PROVISION_LOG,
+        )
+        if not os.path.exists(ppath):
+            return _err("no provisioning log for this stack", 404)
+        with open(ppath) as fh:
+            resp = app.response_class(fh.read(), mimetype="text/plain")
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
 
     @app.get("/stacks/<name>/logs")
     @require_token

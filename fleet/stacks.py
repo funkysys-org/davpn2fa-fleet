@@ -11,7 +11,9 @@ ever lands in the tenant .env — single-quoted, per the compose
 $-interpolation lesson baked into davpn2fa.
 """
 
+import json
 import os
+import threading
 import secrets
 
 from werkzeug.security import generate_password_hash
@@ -135,6 +137,118 @@ def mint_credentials(name: str, alloc: dict, server_ip: str,
 def _compose_cmd(runner, name: str, data_dir: str, *args: str):
     d = stack_dir(data_dir, name)
     return runner.compose(name, "--project-directory", d, *args)
+
+
+PROVISION_LOG = "provision.log"
+CREDS_FILE = "credentials.json"
+
+
+def _write_provision_files(data_dir, name, creds, with_webapp, alloc):
+    """Compose + tenant .env + the show-once credentials file (0600,
+    deleted at first fetch)."""
+    env_vars = dict(creds)
+    if not with_webapp:
+        for k in ("ADMIN_EMAIL", "ADMIN_PASSWORD", "ADMIN_PASSWORD_HASH",
+                  "API_TOKEN", "FLASK_SECRET_KEY"):
+            env_vars.pop(k, None)
+    d = stack_dir(data_dir, name)
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "docker-compose.yml"), "w") as fh:
+        fh.write(render_compose(creds, with_webapp))
+    _write_env(os.path.join(d, ".env"), env_vars)
+    if with_webapp:
+        cpath = os.path.join(d, CREDS_FILE)
+        with open(cpath, "w") as fh:
+            json.dump({
+                "admin_email": creds["ADMIN_EMAIL"],
+                "admin_password": creds["ADMIN_PASSWORD"],
+                "admin_ui": f"http://127.0.0.1:{alloc['web_port']}",
+            }, fh)
+        os.chmod(cpath, 0o600)
+    return d
+
+
+def _provision_thread(runner, data_dir, name, alloc, server_ip,
+                      passthrough, with_webapp, init_pki_timeout):
+    """The background worker: own sqlite connection (threads never
+    share one), every step streamed into the provision log."""
+    conn = registry.connect(data_dir)
+    d = stack_dir(data_dir, name)
+    log_path = os.path.join(d, PROVISION_LOG)
+
+    def log(line: str):
+        with open(log_path, "a") as fh:
+            fh.write(line + "\n")
+
+    try:
+        log(f"[provision] start — {name} "
+            f"(webapp={'yes' if with_webapp else 'no'})")
+        steps = (
+            ("up", ["up", "-d"], None),
+            # the LONG pole: RSA-4096 CA + gen-dh; configurable via
+            # FLEET_INIT_PKI_TIMEOUT (default 1800s)
+            ("init-pki", ["exec", "-T", "openvpn", "init-pki"],
+             init_pki_timeout),
+            ("restart", ["restart"], None),
+            ("verify-pki", ["exec", "-T", "openvpn", "test", "-f",
+                            "/etc/openvpn/data/pki/ca.crt"], None),
+        )
+        for step_name, args, timeout in steps:
+            log(f"[{step_name}] start")
+            argv = ["docker", "compose", "-p", name,
+                    "--project-directory", d, *args]
+            if step_name == "init-pki":
+                proc = runner.stream(
+                    argv, lambda line: log("  " + line), timeout=timeout
+                )
+            else:
+                proc = runner.compose(name, "--project-directory", d,
+                                      *args, timeout=timeout)
+            if proc.returncode != 0:
+                detail = (proc.stderr or proc.stdout or "")[-400:]
+                log(f"[{step_name}] FAILED: {detail}")
+                raise RuntimeError(
+                    f"docker step '{step_name}' failed: {detail}"
+                )
+            log(f"[{step_name}] done")
+        registry.set_status(conn, name, "running")
+        log("[provision] done — stack running")
+    except Exception as exc:  # noqa: BLE001 — the thread is the last resort
+        registry.set_status(conn, name, "error", last_error=str(exc)[:400])
+        log(f"[provision] FAILED: {exc}")
+    finally:
+        conn.close()
+
+
+def start_provisioning(runner, data_dir: str, name: str, alloc: dict,
+                       server_ip: str, passthrough: dict | None = None,
+                       with_webapp: bool = True,
+                       init_pki_timeout: int = None) -> dict:
+    """Async provisioning: files + show-once credentials NOW, the docker
+    choreography in a background thread, 202 payload back. Progress
+    streams into the stack's provision.log; the status walks
+    provisioning -> running | error(+last_error)."""
+    creds = mint_credentials(name, alloc, server_ip, passthrough,
+                             with_webapp=with_webapp)
+    _write_provision_files(data_dir, name, creds, with_webapp, alloc)
+    t = threading.Thread(
+        target=_provision_thread,
+        args=(runner, data_dir, name, alloc, server_ip, passthrough,
+              with_webapp, init_pki_timeout),
+        daemon=True, name=f"provision-{name}",
+    )
+    t.start()
+    return {
+        "name": name,
+        "status": "provisioning",
+        "webapp": with_webapp,
+        "vpn_endpoint": f"{server_ip or '<server-ip>'}:{alloc['vpn_port']}/udp",
+        "subnet": f"{VPN_NETWORK_FMT.format(n=alloc['subnet_n'])}/24",
+        "env_applied": dict(passthrough or {}),
+        "note": ("provisioning runs in the background — poll "
+                 "GET /stacks/<name>; fetch the show-once credentials "
+                 "from /stacks/<name>/credentials once running"),
+    }
 
 
 def create(conn, runner, data_dir: str, name: str, alloc: dict,

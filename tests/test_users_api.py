@@ -17,6 +17,7 @@ def fleet(tmp_path):
             "FLEET_API_TOKEN": TOKEN,
             "FLEET_DATA_DIR": str(tmp_path / "data"),
             "OPENVPN_SERVER_IP": "203.0.113.10",
+            "FLEET_PROVISION_SYNC": True,
             "FLEET_RUNNER": runner,
         }
     )

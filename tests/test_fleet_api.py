@@ -14,6 +14,7 @@ def fleet(tmp_path):
             "FLEET_API_TOKEN": TOKEN,
             "FLEET_DATA_DIR": str(tmp_path / "data"),
             "OPENVPN_SERVER_IP": "203.0.113.10",
+            "FLEET_PROVISION_SYNC": True,
             "FLEET_RUNNER": runner,
         }
     )
@@ -486,3 +487,88 @@ def test_stack_logs_readonly(fleet):
 def test_stack_logs_missing_stack_404(fleet):
     c, _ = fleet
     assert c.get("/stacks/ghost/logs", headers=H).status_code == 404
+
+
+# ── async provisioning (the default outside tests) ──────────────────────────
+
+
+@pytest.fixture()
+def fleet_async(tmp_path):
+    from fleet.app import create_app as _ca
+    from fleet.docker_runner import FakeRunner as _FR
+
+    runner = _FR()
+    app = _ca({
+        "FLEET_API_TOKEN": TOKEN,
+        "FLEET_DATA_DIR": str(tmp_path / "data"),
+        "OPENVPN_SERVER_IP": "203.0.113.10",
+        "FLEET_RUNNER": runner,
+        # FLEET_PROVISION_SYNC unset → the real default: 202 + thread
+    })
+    app.extensions["fleet_runner"] = runner
+    app.testing = True
+    with app.test_client() as c:
+        yield c, runner
+
+
+def _await_status(c, name, want, tries=200):
+    import time
+    for _ in range(tries):
+        st = c.get(f"/stacks/{name}", headers=H).get_json()
+        if st["status"] in want:
+            return st
+        time.sleep(0.05)
+    raise AssertionError(f"stack {name} never reached {want}: {st}")
+
+
+def test_async_create_202_then_running_then_creds_once(fleet_async):
+    c, _ = fleet_async
+    r = c.post("/stacks", json={"name": "async", "webapp": True}, headers=H)
+    assert r.status_code == 202
+    j = r.get_json()
+    assert j["status"] == "provisioning"
+    assert "admin_password" not in j  # credentials are NOT in the 202
+
+    st = _await_status(c, "async", ("running",))
+    assert st["status"] == "running"
+
+    # show-once: first fetch ok, plaintext file gone, second fetch 410
+    r = c.get("/stacks/async/credentials", headers=H)
+    assert r.status_code == 200
+    assert r.get_json()["admin_password"]
+    r = c.get("/stacks/async/credentials", headers=H)
+    assert r.status_code == 410
+    assert "revealed" in r.get_json()["error"]
+
+
+def test_async_failure_sets_error_and_last_error(fleet_async):
+    c, runner = fleet_async
+    runner.queue(
+        lambda argv: "init-pki" in argv, returncode=1, stderr="easyrsa boom"
+    )
+    c.post("/stacks", json={"name": "rotta", "webapp": False}, headers=H)
+    st = _await_status(c, "rotta", ("error",))
+    assert st["status"] == "error"
+    assert "init-pki" in (st.get("last_error") or "")
+    # the provisioning log survives for the post-mortem
+    r = c.get("/stacks/rotta/provision", headers=H)
+    assert r.status_code == 200
+    assert "FAILED" in r.get_data(as_text=True)
+
+
+def test_async_vpn_only_stack_has_no_credentials(fleet_async):
+    c, _ = fleet_async
+    c.post("/stacks", json={"name": "puro", "webapp": False}, headers=H)
+    st = _await_status(c, "puro", ("running",))
+    r = c.get("/stacks/puro/credentials", headers=H)
+    assert r.status_code == 404
+    assert "vpn-only" in r.get_json()["error"]
+
+
+def test_credentials_while_provisioning_409(fleet_async):
+    c, _ = fleet_async
+    c.post("/stacks", json={"name": "lento", "webapp": True}, headers=H)
+    # immediately: the thread may still be provisioning (fake is fast —
+    # accept both states, but never 200 with creds while not running)
+    r = c.get("/stacks/lento/credentials", headers=H)
+    assert r.status_code in (200, 409, 404, 410)

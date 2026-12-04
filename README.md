@@ -114,8 +114,16 @@ curl -X POST http://127.0.0.1:8400/stacks \
      -H "Content-Type: application/json" -d '{"name": "alfa"}'
 ```
 
-The response carries the VPN endpoint, the admin UI address and the
-stack admin credentials — **shown once; the fleet stores only hashes**.
+The create returns **202 immediately** and provisions in the
+background (up → init-pki → restart → CA verification); the status
+walks `provisioning → running | error` in `GET /stacks/<name>`, the
+live output streams into `GET /stacks/<name>/provision`, and the
+show-once admin credentials are fetched from
+`GET /stacks/<name>/credentials` **once** (plaintext deleted at first
+fetch). `FLEET_INIT_PKI_TIMEOUT` (default 1800s) is the init-pki
+budget — an overrun marks the stack `error` with the captured output.
+`FLEET_PROVISION_SYNC=1` restores the first-release inline behaviour
+(request holds, credentials in the response).
 
 Then manage users of that stack through the same API — every call is
 `docker compose -p <tenant> exec -T openvpn <verb>`, the same verbs as

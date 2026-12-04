@@ -31,10 +31,20 @@ def connect(data_dir: str) -> sqlite3.Connection:
     # legacy registries (pre-webapp flag): the column is added with
     # DEFAULT 1 — every existing stack has the admin UI
     cur = conn.execute("PRAGMA table_info(stacks)")
-    if "webapp" not in [r[1] for r in cur.fetchall()]:
+    cols = [r[1] for r in cur.fetchall()]
+    if "webapp" not in cols:
         with conn:
             conn.execute(
                 "ALTER TABLE stacks ADD COLUMN webapp INTEGER NOT NULL DEFAULT 1"
+            )
+    if "last_error" not in cols:
+        with conn:
+            conn.execute("ALTER TABLE stacks ADD COLUMN last_error TEXT")
+    if "creds_revealed" not in cols:
+        with conn:
+            conn.execute(
+                "ALTER TABLE stacks ADD COLUMN "
+                "creds_revealed INTEGER NOT NULL DEFAULT 0"
             )
     return conn
 
@@ -48,7 +58,9 @@ def _ensure_schema(conn):
                subnet_n    INTEGER NOT NULL UNIQUE,
                created_at  TEXT NOT NULL,
                status      TEXT NOT NULL DEFAULT 'created',
-               webapp      INTEGER NOT NULL DEFAULT 1
+               webapp      INTEGER NOT NULL DEFAULT 1,
+               last_error  TEXT,
+               creds_revealed INTEGER NOT NULL DEFAULT 0
            )"""
     )
     conn.commit()
@@ -103,10 +115,18 @@ def get(conn, name: str):
     return dict(row) if row else None
 
 
-def set_status(conn, name: str, status: str):
+def set_status(conn, name: str, status: str, last_error: str = None):
     with conn:
         conn.execute(
-            "UPDATE stacks SET status = ? WHERE name = ?", (status, name)
+            "UPDATE stacks SET status = ?, last_error = ? WHERE name = ?",
+            (status, last_error, name),
+        )
+
+
+def mark_credentials_revealed(conn, name: str):
+    with conn:
+        conn.execute(
+            "UPDATE stacks SET creds_revealed = 1 WHERE name = ?", (name,)
         )
 
 
