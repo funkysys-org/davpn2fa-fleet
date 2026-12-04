@@ -417,12 +417,18 @@ async function boot() {
 }
 boot();
 
-$("log-close").onclick = () => $("logview").classList.add("hidden");
-$("log-copy").onclick = () => navigator.clipboard.writeText($("log-body").textContent)
-  .then(() => note("log copied")).catch(() => {});
-$("logview").onclick = (e) => {
-  if (e.target === $("logview")) $("logview").classList.add("hidden");
-};
+// the logview markup sits BELOW this script — wiring it at parse time
+// found null elements (live: 'can't access property "onclick" of null'
+// at 420). Defer to DOMContentLoaded.
+document.addEventListener("DOMContentLoaded", () => {
+  $("log-close").onclick = () => $("logview").classList.add("hidden");
+  $("log-copy").onclick = () =>
+    navigator.clipboard.writeText($("log-body").textContent)
+      .then(() => note("log copied")).catch(() => {});
+  $("logview").onclick = (e) => {
+    if (e.target === $("logview")) $("logview").classList.add("hidden");
+  };
+});
 </script>
 <div id="logview" class="logview hidden">
   <div class="logbox">

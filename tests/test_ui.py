@@ -79,3 +79,31 @@ def test_console_script_has_no_bare_html_lines(client):
             bad = re.match(r"\s*<[a-zA-Z!/]", line)
             assert not bad, f"line {i} is bare HTML in JS: {line.strip()[:60]!r}"
         depth += line.count("`")
+
+
+import re
+
+
+def test_console_wired_ids_exist_in_the_document(client):
+    """Live bug: the log-view wiring ran at parse time against markup
+    BELOW the script — null elements, dead buttons. Gate 1 (this):
+    every id referenced via $("...") in the script must exist in the
+    served HTML — typos and phantom ids die here."""
+    import re
+
+    body = client.get("/").get_data(as_text=True)
+    script = body.split("<script>", 1)[1].rsplit("</script>", 1)[0]
+    ids = set(re.findall(r'\$\("([\w-]+)"\)', script))
+    missing = [i for i in ids if f'id="{i}"' not in body]
+    assert not missing, f"script references missing ids: {missing}"
+
+
+def test_console_dom_wiring_is_deferred(client):
+    """Gate 2: top-level statements assigning .onclick to $("...") run
+    at parse time — markup below the script is not there yet. The
+    wiring must live inside a DOMContentLoaded callback."""
+    body = client.get("/").get_data(as_text=True)
+    script = body.split("<script>", 1)[1].rsplit("</script>", 1)[0]
+    for i, line in enumerate(script.splitlines(), 1):
+        assert not re.match(r'^\$\("[\w-]+"\)\.\w+ =', line), \
+            f"line {i} wires DOM at parse time: {line.strip()[:60]!r}"
