@@ -61,3 +61,21 @@ def test_ui_validates_routes_before_sending(client):
     for rule in ("prefix must be /8../32", "has host bits set",
                  "bare IPs cannot be static routes"):
         assert rule in body, rule
+
+
+def test_console_script_has_no_bare_html_lines(client):
+    """String surgery on the console JS once emitted a bare `<td></td>`
+    line — a SyntaxError that killed the WHOLE script ('saveToken is
+    not defined' on every click). Regression: backtick-parity scan —
+    any line of the script block starting with an HTML tag outside a
+    template literal is that bug again."""
+    import re
+
+    body = client.get("/").get_data(as_text=True)
+    script = body.split("<script>", 1)[1].rsplit("</script>", 1)[0]
+    depth = 0
+    for i, line in enumerate(script.splitlines(), 1):
+        if depth % 2 == 0:  # outside a template literal
+            bad = re.match(r"\s*<[a-zA-Z!/]", line)
+            assert not bad, f"line {i} is bare HTML in JS: {line.strip()[:60]!r}"
+        depth += line.count("`")

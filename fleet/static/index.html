@@ -202,7 +202,7 @@ async function refresh() {
       `<td>${s.webapp ? "✓" : "—"}</td>` +
       `<td class="muted">:${s.vpn_port}/udp</td>` +
       `<td class="muted">${s.webapp ? `<a href="http://127.0.0.1:${s.web_port}" target="_blank">:${s.web_port}</a>` : "—"}</td>` +
-      <td></td>
+      "<td></td>";
     const td = tr.lastElementChild;
     for (const [icon, title, fn, cls, confirmMsg] of [
       ["▶", "start", () => lifecycle(s.name, "start"), null,
