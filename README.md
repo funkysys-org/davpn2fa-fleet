@@ -41,6 +41,15 @@ docker compose -f deploy/docker/compose.yml --env-file .env up -d --build
 The API listens on `127.0.0.1:8400`. Put a TLS reverse proxy in front
 for remote use.
 
+## Python compatibility
+
+The fleet runs on the HOST python (systemd venv deploy), so its
+dependencies must resolve on whatever the server ships — the only
+binary dependency is Pillow, pinned with a FLOOR (`>=10.4.0`, the
+first release with Python 3.13 wheels) instead of an exact version.
+The containerized deploy pins nothing differently: the same
+requirements install fine on the 3.11 image.
+
 ## Quick start (systemd)
 
 ```bash
