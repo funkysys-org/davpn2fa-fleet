@@ -18,7 +18,11 @@ from werkzeug.security import generate_password_hash
 
 from . import registry
 
-VPN_NETWORK_FMT = "10.{n}.0.0/24"
+# BARE network — the appliance contract: OPENVPN_NETWORK carries the
+# address only; the entrypoint appends the /24 itself (live fleet bug:
+# writing '10.8.0.0/24' here made the entrypoint build '10.8.0.0/24/24'
+# — an invalid spec that BOTH iptables backends refuse)
+VPN_NETWORK_FMT = "10.{n}.0.0"
 
 OPENVPN_SERVICE = """\
   openvpn:
@@ -185,7 +189,7 @@ def create(conn, runner, data_dir: str, name: str, alloc: dict,
         "status": "running",
         "webapp": with_webapp,
         "vpn_endpoint": f"{server_ip or '<server-ip>'}:{alloc['vpn_port']}/udp",
-        "subnet": VPN_NETWORK_FMT.format(n=alloc["subnet_n"]),
+        "subnet": f"{VPN_NETWORK_FMT.format(n=alloc['subnet_n'])}/24",
         "env_applied": dict(passthrough or {}),
     }
     if with_webapp:

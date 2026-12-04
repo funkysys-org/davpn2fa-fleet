@@ -451,3 +451,19 @@ def test_list_and_get_carry_live_static_routes(fleet):
     assert row["static_routes"] == "10.30.0.0/16,192.168.9.0/24"
     assert c.get("/stacks/alfa", headers=H).get_json()[
         "static_routes"] == "10.30.0.0/16,192.168.9.0/24"
+
+
+def test_tenant_env_vpn_network_is_bare_no_mask(fleet):
+    """The appliance contract: OPENVPN_NETWORK is the bare address —
+    the entrypoint appends /24 itself. Writing '10.8.0.0/24' here made
+    the entrypoint build '10.8.0.0/24/24' and BOTH iptables backends
+    refused the spec (live fleet bug: no MASQUERADE at all)."""
+    c, _ = fleet
+    _create(c, "alfa")
+    import pathlib
+    env = pathlib.Path(
+        c.application.config["FLEET_DATA_DIR"], "stacks", "alfa", ".env"
+    ).read_text()
+    line = [l for l in env.splitlines() if l.startswith("VPN_NETWORK=")][0]
+    assert line == "VPN_NETWORK='10.8.0.0'", line
+    assert "/24" not in line
