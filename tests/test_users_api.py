@@ -139,7 +139,7 @@ def test_revoke_user(fleet):
     assert r.get_json() == {"username": "bob", "revoked": True}
     assert [
         "docker", "compose", "-p", "alfa", "exec", "-T", "openvpn",
-        "revoke-user", "bob",
+        "revoke-user", "--yes", "bob",
     ] in runner.calls
 
 
@@ -221,3 +221,30 @@ def test_user_ovpn_missing_404(fleet):
     r = c.get("/stacks/alfa/users/bob/ovpn", headers=H)
     assert r.status_code == 404
     assert "profile" in r.get_json()["error"]
+
+
+def test_revoke_passes_yes_flag(fleet):
+    """The appliance's revoke-user prompts interactively; read -rp
+    prints nothing on a non-tty and dies on EOF (rc=1, no output).
+    The fleet always passes --yes — its own UI already confirmed."""
+    c, runner = fleet
+    _mkstack(c, "alfa")
+    r = c.delete("/stacks/alfa/users/bob", headers=H)
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert any(
+        "revoke-user --yes bob" in " ".join(a) for a in runner.calls
+    ), [a for a in runner.calls if "revoke-user" in " ".join(a)]
+
+
+def test_revoke_failure_reports_rc_even_without_output(fleet):
+    c, runner = fleet
+    _mkstack(c, "alfa")
+    runner.queue(
+        lambda argv: "revoke-user" in argv,
+        returncode=1,
+        stderr="",
+    )
+    r = c.delete("/stacks/alfa/users/bob", headers=H)
+    assert r.status_code == 502
+    assert "rc=1" in r.get_json()["error"]
+    assert "no output" in r.get_json()["error"]

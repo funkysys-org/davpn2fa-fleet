@@ -41,9 +41,7 @@ def add_user(conn, runner, name: str, username: str, totp: bool = True,
         argv.append("--no-totp")
     proc = runner.exec(name, "openvpn", *argv)
     if proc.returncode != 0:
-        raise RuntimeError(
-            f"add-user failed: {(proc.stderr or proc.stdout)[-400:]}"
-        )
+        raise RuntimeError(_exec_fail("add-user", proc))
     return {"username": username, "totp": totp}
 
 
@@ -66,12 +64,24 @@ def list_users(conn, runner, name: str):
 
 def revoke_user(conn, runner, name: str, username: str):
     validate_username(username)
-    proc = runner.exec(name, "openvpn", "revoke-user", username)
+    # --yes: the appliance's revoke-user prompts interactively and a
+    # non-tty run dies on EOF with rc=1 and NO output (read -rp prints
+    # nothing when stdin is not a terminal). The fleet console already
+    # confirmed in its own modal — never guess twice, fail loudly once.
+    proc = runner.exec(name, "openvpn", "revoke-user", "--yes", username)
     if proc.returncode != 0:
-        raise RuntimeError(
-            f"revoke-user failed: {(proc.stderr or proc.stdout)[-400:]}"
-        )
+        raise RuntimeError(_exec_fail("revoke-user", proc))
     return {"username": username, "revoked": True}
+
+
+def _exec_fail(verb: str, proc) -> str:
+    """Honest failure line: rc ALWAYS, detail when there is any —
+    an empty stderr must not produce an empty 502 body."""
+    detail = (proc.stderr or proc.stdout or "").strip()
+    return (
+        f"{verb} failed (rc={proc.returncode}"
+        + (f"): {detail[-400:]}" if detail else "): no output")
+    )
 
 
 OVPN_PATH_FMT = "/etc/openvpn/data/clients/{u}.ovpn"
