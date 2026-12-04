@@ -116,3 +116,15 @@ def test_webapp_checkbox_unchecked_by_default(client):
     assert 'id="c-webapp"' in body
     box_line = [l for l in body.splitlines() if 'id="c-webapp"' in l][0]
     assert "checked" not in box_line, box_line.strip()
+
+
+def test_stacks_table_layout(client):
+    """The agreed layout: NAME STATUS VPN ADMIN-UI STATIC-ROUTES ACTIONS
+    — no webapp column, the routes column is back (the API always
+    carried static_routes; a misread once removed the column instead
+    of the subnet one)."""
+    body = client.get("/").get_data(as_text=True)
+    assert "<th>STATIC ROUTES</th>" in body
+    assert "<th>WEBAPP</th>" not in body
+    # the row template renders the routes with the full-tunnel fallback
+    assert 's.static_routes ? s.static_routes : "full-tunnel"' in body
