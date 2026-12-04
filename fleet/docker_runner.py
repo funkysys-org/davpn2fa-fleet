@@ -12,24 +12,30 @@ class DockerRunner:
     """Runs the real docker CLI. The fleet API runs on the host (systemd)
     or in a socket-mounted container; either way the daemon is local."""
 
-    def compose(self, project: str, *args: str) -> subprocess.CompletedProcess:
+    DEFAULT_TIMEOUT = 600          # docker ops
+    LONG_TIMEOUT = 1800            # init-pki: RSA-4096 CA + gen-dh
+
+    def compose(self, project: str, *args: str, timeout: int = None):
         return self.run(
-            ["docker", "compose", "-p", project, *args]
+            ["docker", "compose", "-p", project, *args], timeout=timeout
         )
 
-    def exec(self, project: str, service: str, *args: str) -> subprocess.CompletedProcess:
+    def exec(self, project: str, service: str, *args: str, timeout: int = None):
         # -T: no TTY — an API is not a terminal
-        return self.compose(project, "exec", "-T", service, *args)
+        return self.compose(project, "exec", "-T", service, *args, timeout=timeout)
 
-    def run(self, argv):
+    def run(self, argv, timeout: int = None):
         return subprocess.run(
-            argv, capture_output=True, text=True, timeout=600, check=False
+            argv, capture_output=True, text=True,
+            timeout=timeout or self.DEFAULT_TIMEOUT, check=False
         )
 
 
 class FakeRunner:
     """Records every call; returns canned responses queued per command
     prefix. Unit tests assert on calls and feed outputs."""
+
+    LONG_TIMEOUT = 1800  # mirrors DockerRunner (referenced by callers)
 
     def __init__(self):
         self.calls = []
@@ -48,12 +54,12 @@ class FakeRunner:
                 return proc
         return subprocess.CompletedProcess(argv, 0, "", "")
 
-    def compose(self, project, *args):
+    def compose(self, project, *args, timeout=None):
         return self.run(["docker", "compose", "-p", project, *args])
 
-    def exec(self, project, service, *args):
+    def exec(self, project, service, *args, timeout=None):
         return self.compose(project, "exec", "-T", service, *args)
 
-    def run(self, argv):
+    def run(self, argv, timeout=None):
         self.calls.append(list(argv))
         return self._respond(argv)

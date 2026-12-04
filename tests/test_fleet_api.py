@@ -380,3 +380,29 @@ def test_create_webapp_must_be_boolean(fleet):
         )
         assert r.status_code == 400, bad
         assert "boolean" in r.get_json()["error"]
+
+
+def test_create_verifies_the_pki_and_fails_honestly_if_absent(fleet):
+    """'init-pki ran properly' is a fleet-verified property: after the
+    restart the CA must exist on the volume, or the create returns 502
+    and the stack is marked error (the maintainer once had to check
+    ca.crt by hand)."""
+    c, runner = fleet
+    runner.queue(
+        lambda argv: "test" in argv and "ca.crt" in argv[-1],
+        returncode=1,
+        stderr="ca.crt missing",
+    )
+    r = c.post("/stacks", json={"name": "rotta"}, headers=H)
+    assert r.status_code == 502
+    assert "verify-pki" in r.get_json()["error"]
+    st = c.get("/stacks/rotta", headers=H).get_json()
+    assert st["status"] == "error"
+
+
+def test_create_choreography_includes_the_pki_verification(fleet):
+    c, runner = fleet
+    _create(c, "alfa")
+    joined = [" ".join(a) for a in runner.calls]
+    assert any("exec -T openvpn test -f /etc/openvpn/data/pki/ca.crt" in s
+               for s in joined)

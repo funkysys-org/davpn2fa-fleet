@@ -154,13 +154,24 @@ def create(conn, runner, data_dir: str, name: str, alloc: dict,
         fh.write(render_compose(creds, with_webapp))
     _write_env(os.path.join(d, ".env"), env_vars)
 
+    # the verify step makes "init-pki ran properly" a FLEET-verified
+    # property (the maintainer once had to check ca.crt by hand): after
+    # the restart the CA must exist on the volume, or the create fails
+    # honestly with the stack marked error.
     steps = (
-        ("up", ["up", "-d"]),
-        ("init-pki", ["exec", "-T", "openvpn", "init-pki"]),
-        ("restart", ["restart"]),
+        ("up", ["up", "-d"], None),
+        # LONG timeout: RSA-4096 CA + gen-dh can take minutes on a
+        # modest VPS
+        ("init-pki", ["exec", "-T", "openvpn", "init-pki"],
+         runner.LONG_TIMEOUT),
+        ("restart", ["restart"], None),
+        ("verify-pki",
+         ["exec", "-T", "openvpn", "test", "-f",
+          "/etc/openvpn/data/pki/ca.crt"], None),
     )
-    for step_name, args in steps:
-        proc = runner.compose(name, "--project-directory", d, *args)
+    for step_name, args, timeout in steps:
+        proc = runner.compose(name, "--project-directory", d, *args,
+                              timeout=timeout)
         if proc.returncode != 0:
             registry.set_status(conn, name, "error")
             raise RuntimeError(
