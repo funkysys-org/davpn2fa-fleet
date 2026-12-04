@@ -78,6 +78,37 @@ Then manage users of that stack through the same API — every call is
 the davpn2fa CLI, validated at the edge (usernames `[a-zA-Z0-9_-]{1,32}`,
 argv-only, no shell).
 
+## Change a running stack's env (manual)
+
+Stack env is set at create time and the fleet has no "edit env"
+endpoint — by design for now. To change a passthrough value (e.g.
+`OPENVPN_STATIC_ROUTES`) on a stack that already exists:
+
+```bash
+sudoedit /opt/davpn2fa-fleet/data/stacks/<name>/.env
+#   OPENVPN_STATIC_ROUTES='10.30.0.0/16,192.168.9.0/24'
+docker compose -p <name> \
+  --project-directory /opt/davpn2fa-fleet/data/stacks/<name> up -d
+```
+
+`up -d` detects the changed environment and recreates the openvpn
+container; its entrypoint regenerates `server.conf` with the new
+pushed routes. What you do NOT need to redo:
+
+- **No certificates** — the PKI is untouched by env changes.
+- **No profile re-issuance** — client `.ovpn` files carry no routes;
+  routes are *pushed* by the server at connect. Clients pick up the
+  new routes on their next reconnect (connected clients keep the old
+  ones until then).
+
+Behaviour flip worth knowing: an EMPTY `OPENVPN_STATIC_ROUTES` means
+full-tunnel (redirect-gateway); a non-empty list means split-tunnel.
+Keep tenant `.env` values single-quoted (compose `$`-interpolation).
+
+The same recreate happens with the console's **update** button
+(`compose pull` + `up -d`) — it just also pulls the image; use the
+plain `up -d` when only the env changed.
+
 ## Security notes
 
 - This API is **root-equivalent**: it drives the docker daemon. Bind it
