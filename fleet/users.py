@@ -28,9 +28,15 @@ def validate_username(username: str) -> str:
     return username
 
 
-def add_user(conn, runner, name: str, username: str, totp: bool = True):
+def add_user(conn, runner, name: str, username: str, totp: bool = True,
+             server_ip: str = None):
     validate_username(username)
     argv = ["add-user", username]
+    if server_ip:
+        # deterministic: the fleet KNOWS the server IP — never gamble on
+        # the container's outbound ipify (a failed lookup used to leave
+        # a half-created user: cert+TOTP without a profile)
+        argv += ["--server-ip", server_ip]
     if not totp:
         argv.append("--no-totp")
     proc = runner.exec(name, "openvpn", *argv)

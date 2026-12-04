@@ -406,3 +406,24 @@ def test_create_choreography_includes_the_pki_verification(fleet):
     joined = [" ".join(a) for a in runner.calls]
     assert any("exec -T openvpn test -f /etc/openvpn/data/pki/ca.crt" in s
                for s in joined)
+
+
+def test_create_requires_openvpn_server_ip(fleet):
+    """Without a configured server IP the profiles would depend on the
+    tenant container's outbound ipify — the fleet refuses instead."""
+    c, _ = fleet
+    c.application.config["OPENVPN_SERVER_IP"] = ""
+    r = c.post("/stacks", json={"name": "nessuno"}, headers=H)
+    assert r.status_code == 400
+    assert "OPENVPN_SERVER_IP" in r.get_json()["error"]
+
+
+def test_add_user_passes_the_fleet_server_ip(fleet):
+    c, runner = fleet
+    _create(c, "alfa")
+    c.post("/stacks/alfa/users", json={"username": "bob", "totp": False},
+           headers=H)
+    assert any(
+        "add-user bob --server-ip 203.0.113.10" in " ".join(a)
+        for a in runner.calls
+    ), [a for a in runner.calls if "add-user" in " ".join(a)]

@@ -245,6 +245,16 @@ def create_app(config_overrides=None):
             name = registry.validate_name(body.get("name", ""))
         except ValueError as exc:
             return _err(str(exc), 400)
+        server_ip = app.config.get("OPENVPN_SERVER_IP") or ""
+        if not server_ip:
+            # required at the point of use: without it client profiles
+            # would depend on the tenant container's outbound ipify —
+            # a gamble the fleet does not take (fail loudly instead)
+            return _err(
+                "OPENVPN_SERVER_IP is not configured: set it in the "
+                "fleet .env (the public IP clients will connect to)",
+                400,
+            )
         try:
             passthrough = _validate_passthrough(body.get("env"))
             with_webapp = body.get("webapp", True)
@@ -255,8 +265,7 @@ def create_app(config_overrides=None):
             return _err(str(exc), 400 if isinstance(exc, ValueError) else 409)
         return run_or_fail(
             stacks.create, conn, runner(), app.config["FLEET_DATA_DIR"],
-            name, alloc, app.config.get("OPENVPN_SERVER_IP", ""),
-            passthrough, with_webapp,
+            name, alloc, server_ip, passthrough, with_webapp,
         )
 
     def _stack_or_404(name):
@@ -455,6 +464,7 @@ def create_app(config_overrides=None):
         return run_or_fail(
             users.add_user, conn, runner(), name,
             body.get("username", ""), bool(body.get("totp", True)),
+            app.config.get("OPENVPN_SERVER_IP") or None,
         )
 
     @app.get("/stacks/<name>/users")

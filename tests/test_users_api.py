@@ -16,6 +16,7 @@ def fleet(tmp_path):
         {
             "FLEET_API_TOKEN": TOKEN,
             "FLEET_DATA_DIR": str(tmp_path / "data"),
+            "OPENVPN_SERVER_IP": "203.0.113.10",
             "FLEET_RUNNER": runner,
         }
     )
@@ -44,7 +45,7 @@ def test_add_user_execs_in_the_right_container(fleet):
     assert r.get_json() == {"username": "alice", "totp": True}
     assert [
         "docker", "compose", "-p", "alfa", "exec", "-T", "openvpn",
-        "add-user", "alice",
+        "add-user", "alice", "--server-ip", "203.0.113.10",
     ] in runner.calls
 
 
@@ -59,7 +60,7 @@ def test_add_user_no_totp_flag(fleet):
     assert r.status_code == 200
     assert [
         "docker", "compose", "-p", "alfa", "exec", "-T", "openvpn",
-        "add-user", "svc", "--no-totp",
+        "add-user", "svc", "--server-ip", "203.0.113.10", "--no-totp",
     ] in runner.calls
 
 
