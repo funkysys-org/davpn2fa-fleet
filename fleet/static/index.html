@@ -50,6 +50,16 @@
   .modal-box p{margin:0 0 16px;line-height:1.55}
   .modal-btns{display:flex;gap:10px;justify-content:flex-end}
   .modal-btns button{min-width:110px}
+  td button.icon{width:34px;padding:6px 0;text-align:center;font-size:14px}
+  .logview{position:fixed;inset:0;background:rgba(6,9,12,.8);z-index:60;
+           display:flex;align-items:center;justify-content:center;padding:24px}
+  .logview.hidden{display:none}
+  .logbox{background:var(--panel);border:1px solid var(--line);border-radius:10px;
+          width:min(920px,95vw);height:min(640px,85vh);display:flex;flex-direction:column}
+  .logbox header{padding:10px 14px;border-bottom:1px solid var(--line);
+                 display:flex;justify-content:space-between;align-items:center}
+  .logbox pre{margin:0;padding:14px;overflow:auto;flex:1;font:12px/1.5 var(--mono,monospace);
+              color:var(--ink);white-space:pre-wrap;word-break:break-all}
   .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0}
   .chip{display:inline-block;padding:2px 9px;border-radius:20px;font-size:11px;
         border:1px solid var(--line)}
@@ -116,7 +126,7 @@ everything fleet-managed (ports, subnet, credentials) is rejected.</div>
   <section id="stacksbox" class="hide">
     <h2>Stacks <button style="float:right" onclick="refresh()">↻</button></h2>
     <table><thead><tr>
-      <th>NAME</th><th>STATUS</th><th>WEBAPP</th><th>VPN</th><th>ADMIN UI</th><th>STATIC ROUTES</th><th>ACTIONS</th>
+      <th>NAME</th><th>STATUS</th><th>WEBAPP</th><th>VPN</th><th>ADMIN UI</th><th>ACTIONS</th>
     </tr></thead><tbody id="stackrows"></tbody></table>
   </section>
 
@@ -192,28 +202,44 @@ async function refresh() {
       `<td>${s.webapp ? "✓" : "—"}</td>` +
       `<td class="muted">:${s.vpn_port}/udp</td>` +
       `<td class="muted">${s.webapp ? `<a href="http://127.0.0.1:${s.web_port}" target="_blank">:${s.web_port}</a>` : "—"}</td>` +
-      `<td class="muted">${s.static_routes ? s.static_routes : "full-tunnel"}</td><td></td>`;
+      <td></td>
     const td = tr.lastElementChild;
-    for (const [label, fn, cls, confirmMsg] of [
-      ["start", () => lifecycle(s.name, "start"), null,
+    for (const [icon, title, fn, cls, confirmMsg] of [
+      ["▶", "start", () => lifecycle(s.name, "start"), null,
        `Start stack ${s.name}?`],
-      ["stop", () => lifecycle(s.name, "stop"), null,
+      ["■", "stop", () => lifecycle(s.name, "stop"), null,
        `Stop stack ${s.name}? Connected clients will be disconnected.`],
-      ["restart", () => lifecycle(s.name, "restart"), null,
+      ["↻", "restart", () => lifecycle(s.name, "restart"), null,
        `Restart stack ${s.name}? Brief outage for connected clients.`],
-      ["update", () => lifecycle(s.name, "update"), null,
+      ["⤓", "update (pull latest image + recreate)", () => lifecycle(s.name, "update"), null,
        `Update stack ${s.name}? Pulls the latest image and recreates the containers.`],
-      ["users", () => openUsers(s.name), null, null],
-      ["remove", () => removeStack(s.name), "danger", null],
+      ["📄", "logs (last 200 lines)", () => showLogs(s.name), null, null],
+      ["👥", "users", () => openUsers(s.name), null, null],
+      ["✕", "remove stack", () => removeStack(s.name), "danger", null],
     ]) {
       const b = document.createElement("button");
-      b.textContent = label; if (cls) b.className = cls;
+      b.className = "icon" + (cls ? " " + cls : "");
+      b.textContent = icon;
+      b.title = title; b.setAttribute("aria-label", title);
       b.onclick = confirmMsg
         ? async () => { if (await ask(confirmMsg)) await fn(); }
         : fn;
       td.appendChild(b);
     }
     tb.appendChild(tr);
+  }
+}
+async function showLogs(name) {
+  $("log-title").textContent = name + " — logs (last 200 lines)";
+  $("log-body").textContent = "loading…";
+  $("logview").classList.remove("hidden");
+  try {
+    const r = await fetch(`/stacks/${name}/logs`,
+      { headers: { Authorization: "Bearer " + TOKEN } });
+    const text = await r.text();
+    $("log-body").textContent = r.ok ? text : ("error: " + text);
+  } catch (e) {
+    $("log-body").textContent = "fetch failed: " + e.message;
   }
 }
 function ask(msg, opts = {}) {
@@ -390,7 +416,26 @@ async function boot() {
   await health(); await refresh();
 }
 boot();
+
+$("log-close").onclick = () => $("logview").classList.add("hidden");
+$("log-copy").onclick = () => navigator.clipboard.writeText($("log-body").textContent)
+  .then(() => note("log copied")).catch(() => {});
+$("logview").onclick = (e) => {
+  if (e.target === $("logview")) $("logview").classList.add("hidden");
+};
 </script>
+<div id="logview" class="logview hidden">
+  <div class="logbox">
+    <header>
+      <b id="log-title">logs</b>
+      <div style="display:flex;gap:8px">
+        <button id="log-copy">COPY</button>
+        <button id="log-close" class="pri">CLOSE</button>
+      </div>
+    </header>
+    <pre id="log-body"></pre>
+  </div>
+</div>
 <div id="modal" class="modal hidden">
   <div class="modal-box">
     <p id="modal-msg"></p>

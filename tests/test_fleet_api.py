@@ -467,3 +467,22 @@ def test_tenant_env_vpn_network_is_bare_no_mask(fleet):
     line = [l for l in env.splitlines() if l.startswith("VPN_NETWORK=")][0]
     assert line == "VPN_NETWORK='10.8.0.0'", line
     assert "/24" not in line
+
+
+def test_stack_logs_readonly(fleet):
+    c, runner = fleet
+    _create(c, "alfa")
+    runner.queue(
+        lambda argv: "logs" in argv and "--tail" in argv,
+        returncode=0,
+        stdout="alfa-openvpn-1  | [INFO] MASQUERADE installed\n",
+    )
+    r = c.get("/stacks/alfa/logs", headers=H)
+    assert r.status_code == 200
+    assert r.mimetype == "text/plain"
+    assert "MASQUERADE installed" in r.get_data(as_text=True)
+
+
+def test_stack_logs_missing_stack_404(fleet):
+    c, _ = fleet
+    assert c.get("/stacks/ghost/logs", headers=H).status_code == 404

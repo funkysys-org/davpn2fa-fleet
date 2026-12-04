@@ -332,6 +332,36 @@ def create_app(config_overrides=None):
         )
         return jsonify(st)
 
+    @app.get("/stacks/<name>/logs")
+    @require_token
+    def stack_logs(name):
+        """Last 200 log lines of the stack's containers (openvpn + webapp)
+        ---
+        tags: [stacks]
+        security:
+          - bearerAuth: []
+        parameters:
+          - {in: path, name: name, required: true, type: string}
+        responses:
+          200: {description: log text}
+          404: {description: no such stack}
+          502: {description: docker failed}
+        """
+        if _stack_or_404(name) is None:
+            return _err("no such stack", 404)
+        d = stacks.stack_dir(app.config["FLEET_DATA_DIR"], name)
+        proc = runner().compose(
+            name, "--project-directory", d,
+            "logs", "--tail", "200", "--timestamps",
+        )
+        if proc.returncode != 0:
+            return _err(
+                f"logs failed: {(proc.stderr or proc.stdout or '')[-400:]}", 502
+            )
+        resp = app.response_class(proc.stdout or "", mimetype="text/plain")
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
     def _simple_action(name, action, new_status=None):
         st = _stack_or_404(name)
         if st is None:
