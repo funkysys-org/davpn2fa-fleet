@@ -107,3 +107,12 @@ def test_console_dom_wiring_is_deferred(client):
     for i, line in enumerate(script.splitlines(), 1):
         assert not re.match(r'^\$\("[\w-]+"\)\.\w+ =', line), \
             f"line {i} wires DOM at parse time: {line.strip()[:60]!r}"
+
+
+def test_webapp_checkbox_unchecked_by_default(client):
+    """The safe default is a pure-VPN tenant: the admin webapp is an
+    explicit opt-in, not a pre-checked box."""
+    body = client.get("/").get_data(as_text=True)
+    assert 'id="c-webapp"' in body
+    box_line = [l for l in body.splitlines() if 'id="c-webapp"' in l][0]
+    assert "checked" not in box_line, box_line.strip()
