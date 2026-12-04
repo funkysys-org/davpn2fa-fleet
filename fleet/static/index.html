@@ -254,7 +254,36 @@ async function removeStack(name) {
   if (CURRENT === name) closeUsers();
   await refresh();
 }
+// client-side mirror of the fleet's edge validation (app.py):
+// real IPv4 CIDR networks, /8../32, no bare IPs, no host bits set —
+// the request leaves the browser only when the server would accept it
+function checkRoutes(v) {
+  if (!v.trim()) return null;  // optional field
+  if (v.length > 500) return "static routes: value too long";
+  for (const raw of v.split(",")) {
+    const item = raw.trim();
+    const m = item.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/);
+    if (!m) return `'${item}' is not a CIDR network — bare IPs cannot be static routes (use x.x.x.x/prefix)`;
+    if (m.slice(1, 5).some(o => o.length > 1 && o[0] === "0"))
+      return `'${item}': no leading zeros in octets`;
+    const oct = m.slice(1, 5).map(Number);
+    if (oct.some(o => o > 255)) return `'${item}': invalid IPv4 address`;
+    const prefix = Number(m[5]);
+    if (prefix < 8 || prefix > 32) return `'${item}': prefix must be /8../32`;
+    const ip = oct[0] * 2 ** 24 + oct[1] * 2 ** 16 + oct[2] * 2 ** 8 + oct[3];
+    const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+    if ((ip & (~mask >>> 0)) !== 0)
+      return `'${item}' has host bits set — use the network address (e.g. ${oct.slice(0, 3).join(".")}.0/${prefix})`;
+  }
+  return null;
+}
 async function create() {
+  const routesErr = checkRoutes($("c-routes").value);
+  if (routesErr) {
+    $("create-out").innerHTML = `<p class="muted" style="color:var(--red)">NOT SENT — ${routesErr}</p>`;
+    note("create blocked: " + routesErr);
+    return;
+  }
   const env = {};
   if ($("c-routes").value.trim()) env.OPENVPN_STATIC_ROUTES = $("c-routes").value.trim();
   if ($("c-dns1").value.trim()) env.OPENVPN_DNS1 = $("c-dns1").value.trim();

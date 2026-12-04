@@ -46,3 +46,18 @@ def test_favicon_served_open(client):
         assert r.mimetype == "image/svg+xml", path
         assert b"interlocked" not in r.data  # sanity: it is an svg file
         assert b"<svg" in r.data
+
+
+def test_ui_validates_routes_before_sending(client):
+    """The console mirrors the fleet's edge validation client-side:
+    checkRoutes() must exist, run BEFORE the fetch in create(), and
+    cover the server's exact rules (CIDR, /8../32, host bits, bare IPs)."""
+    body = client.get("/").get_data(as_text=True)
+    assert "function checkRoutes(" in body
+    create_block = body.split("async function create()", 1)[1].split("const env", 1)[0]
+    assert "checkRoutes(" in create_block
+    assert "return;" in create_block  # it blocks, not warns
+    # the rules mirrored
+    for rule in ("prefix must be /8../32", "has host bits set",
+                 "bare IPs cannot be static routes"):
+        assert rule in body, rule
