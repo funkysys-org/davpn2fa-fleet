@@ -31,15 +31,48 @@ FLEET API ── registry (SQLite: names, ports, subnets, status)
 | GET | `/stacks/<name>/users/<username>/qr.png` | TOTP QR (PNG + `X-Otpauth-URI`) |
 | GET | `/healthz` | open |
 
-## Quick start (docker)
+## Deploy
+
+Both shapes read the SAME `.env` (copy `.env.example`, set
+`FLEET_API_TOKEN` — `python3 -c "import secrets; print(secrets.token_hex(32))"`
+— and `OPENVPN_SERVER_IP`, required: without it the fleet refuses to
+create stacks).
+
+### Docker compose
 
 ```bash
-cp .env.example .env   # set FLEET_API_TOKEN (python3 -c "import secrets; print(secrets.token_hex(32))")
+cp .env.example .env && $EDITOR .env
 docker compose -f deploy/docker/compose.yml --env-file .env up -d --build
 ```
 
-The API listens on `127.0.0.1:8400`. Put a TLS reverse proxy in front
-for remote use.
+The container mounts `/var/run/docker.sock` (root-equivalent by
+necessity: the fleet provisions containers) and keeps its registry in
+the named volume `fleet-data`. `docker compose logs -f` follows it;
+the service is healthchecked on `/healthz`. The API listens on
+`127.0.0.1:8400` — TLS reverse proxy in front for remote use.
+
+### Systemd (host-native)
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt gunicorn
+cp .env.example .env && $EDITOR .env
+sudo cp deploy/systemd/davpn2fa-fleet.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now davpn2fa-fleet
+```
+
+(The unit assumes the repo at `/opt/davpn2fa-fleet` — adjust paths.
+No external database: the registry is local SQLite at
+`$FLEET_DATA_DIR`.)
+
+Operate: `journalctl -u davpn2fa-fleet -f` for logs. After ANY `.env`
+change, `sudo systemctl restart davpn2fa-fleet` — the unit reads the
+`EnvironmentFile` only at start; verify what the process actually
+sees:
+
+```bash
+sudo cat /proc/$(systemctl show -p MainPID --value davpn2fa-fleet)/environ \
+  | tr '\0' '\n' | grep -E 'FLEET|OPENVPN'
+```
 
 ## Python compatibility
 

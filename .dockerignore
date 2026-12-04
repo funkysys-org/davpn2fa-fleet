@@ -1,0 +1,15 @@
+# build context hygiene: the image needs fleet/ + requirements only
+.git
+.gitignore
+.pytest_cache
+**/__pycache__
+*.pyc
+.venv
+venv
+data
+.env
+.env.*
+tests
+requirements-dev.txt
+deploy/systemd
+README.md
