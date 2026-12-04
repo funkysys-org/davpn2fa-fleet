@@ -194,6 +194,24 @@ def create_app(config_overrides=None):
             os.path.join(os.path.dirname(__file__), "static"), "index.html"
         )
 
+    @app.get("/favicon.svg")
+    def favicon_svg():
+        # the maintainer's vpn logo (shield + interlocked 2FA rings);
+        # open on purpose — it is an icon, not data
+        return send_from_directory(
+            os.path.join(os.path.dirname(__file__), "static"),
+            "favicon.svg", mimetype="image/svg+xml",
+        )
+
+    @app.get("/favicon.ico")
+    def favicon_ico():
+        # legacy probes hit this path; serve the same SVG — the 404
+        # noise in the logs was the bug
+        return send_from_directory(
+            os.path.join(os.path.dirname(__file__), "static"),
+            "favicon.svg", mimetype="image/svg+xml",
+        )
+
     @app.get("/healthz")
     def healthz():
         """Fleet health + stack count (open, no token)

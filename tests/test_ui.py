@@ -34,3 +34,15 @@ def test_ui_does_not_leak_stack_data(client):
     body = client.get("/").get_data(as_text=True)
     assert "10.8.0.0/24" not in body
     assert "11941" not in body
+
+
+def test_favicon_served_open(client):
+    """No more favicon 404 noise: both the modern (svg) and the legacy
+    (ico probe) paths answer with the logo — no token needed."""
+    c = client
+    for path in ("/favicon.svg", "/favicon.ico"):
+        r = c.get(path)
+        assert r.status_code == 200, path
+        assert r.mimetype == "image/svg+xml", path
+        assert b"interlocked" not in r.data  # sanity: it is an svg file
+        assert b"<svg" in r.data
