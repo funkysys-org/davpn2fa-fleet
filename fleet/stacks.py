@@ -225,6 +225,22 @@ def remove(conn, runner, data_dir: str, name: str, purge: bool) -> None:
     registry.delete(conn, name)
 
 
+def read_static_routes(data_dir: str, name: str) -> str:
+    """The stack's OPENVPN_STATIC_ROUTES as the tenant .env has it RIGHT
+    NOW — read live, not from the registry, so hand-edited envs (the
+    documented manual change path) are reflected without fleet action.
+    Empty string = no routes = full-tunnel mode."""
+    env_path = os.path.join(stack_dir(data_dir, name), ".env")
+    try:
+        with open(env_path) as fh:
+            for line in fh:
+                if line.startswith("OPENVPN_STATIC_ROUTES="):
+                    return line.split("=", 1)[1].strip().strip("'").strip('"')
+    except OSError:
+        pass
+    return ""
+
+
 def update(conn, runner, data_dir: str, name: str) -> None:
     """Pull fresh GHCR images and recreate — the fleet's update story."""
     proc = _compose_cmd(runner, name, data_dir, "pull")

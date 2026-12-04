@@ -116,7 +116,7 @@ everything fleet-managed (ports, subnet, credentials) is rejected.</div>
   <section id="stacksbox" class="hide">
     <h2>Stacks <button style="float:right" onclick="refresh()">↻</button></h2>
     <table><thead><tr>
-      <th>NAME</th><th>STATUS</th><th>WEBAPP</th><th>VPN</th><th>ADMIN UI</th><th>SUBNET</th><th>ACTIONS</th>
+      <th>NAME</th><th>STATUS</th><th>WEBAPP</th><th>VPN</th><th>ADMIN UI</th><th>STATIC ROUTES</th><th>ACTIONS</th>
     </tr></thead><tbody id="stackrows"></tbody></table>
   </section>
 
@@ -192,7 +192,7 @@ async function refresh() {
       `<td>${s.webapp ? "✓" : "—"}</td>` +
       `<td class="muted">:${s.vpn_port}/udp</td>` +
       `<td class="muted">${s.webapp ? `<a href="http://127.0.0.1:${s.web_port}" target="_blank">:${s.web_port}</a>` : "—"}</td>` +
-      `<td class="muted">10.${s.subnet_n}.0.0/24</td><td></td>`;
+      `<td class="muted">${s.static_routes ? s.static_routes : "full-tunnel"}</td><td></td>`;
     const td = tr.lastElementChild;
     for (const [label, fn, cls, confirmMsg] of [
       ["start", () => lifecycle(s.name, "start"), null,

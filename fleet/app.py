@@ -303,7 +303,12 @@ def create_app(config_overrides=None):
         responses:
           200: {description: the registry rows}
         """
-        return jsonify(stacks=registry.list_all(conn))
+        rows = registry.list_all(conn)
+        for row in rows:
+            row["static_routes"] = stacks.read_static_routes(
+                app.config["FLEET_DATA_DIR"], row["name"]
+            )
+        return jsonify(stacks=rows)
 
     @app.get("/stacks/<name>")
     @require_token
@@ -320,9 +325,12 @@ def create_app(config_overrides=None):
           404: {description: no such stack}
         """
         st = _stack_or_404(name)
-        return (
-            jsonify(st) if st else _err("no such stack", 404)
+        if st is None:
+            return _err("no such stack", 404)
+        st["static_routes"] = stacks.read_static_routes(
+            app.config["FLEET_DATA_DIR"], name
         )
+        return jsonify(st)
 
     def _simple_action(name, action, new_status=None):
         st = _stack_or_404(name)

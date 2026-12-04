@@ -427,3 +427,27 @@ def test_add_user_passes_the_fleet_server_ip(fleet):
         "add-user bob --server-ip 203.0.113.10" in " ".join(a)
         for a in runner.calls
     ), [a for a in runner.calls if "add-user" in " ".join(a)]
+
+
+def test_list_and_get_carry_live_static_routes(fleet):
+    """The routes column reads the tenant .env LIVE — hand-edited envs
+    (the documented manual change path) show up without fleet action."""
+    c, _ = fleet
+    _create(c, "alfa")
+    body = c.get("/stacks", headers=H).get_json()["stacks"]
+    row = [r for r in body if r["name"] == "alfa"][0]
+    assert row["static_routes"] == ""
+    assert c.get("/stacks/alfa", headers=H).get_json()["static_routes"] == ""
+
+    # hand-edit the tenant env, single-quoted like the fleet writes it
+    import pathlib
+    env = pathlib.Path(
+        c.application.config["FLEET_DATA_DIR"], "stacks", "alfa", ".env"
+    )
+    with open(env, "a") as fh:
+        fh.write("OPENVPN_STATIC_ROUTES='10.30.0.0/16,192.168.9.0/24'\n")
+    row = [r for r in c.get("/stacks", headers=H).get_json()["stacks"]
+           if r["name"] == "alfa"][0]
+    assert row["static_routes"] == "10.30.0.0/16,192.168.9.0/24"
+    assert c.get("/stacks/alfa", headers=H).get_json()[
+        "static_routes"] == "10.30.0.0/16,192.168.9.0/24"
