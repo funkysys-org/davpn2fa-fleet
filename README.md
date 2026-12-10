@@ -161,11 +161,36 @@ The same recreate happens with the console's **update** button
 (`compose pull` + `up -d`) — it just also pulls the image; use the
 plain `up -d` when only the env changed.
 
+## Admin UI bind and a node-local reverse proxy
+
+Tenant admin UI ports bind to `127.0.0.1` by default. A node that runs
+a local reverse proxy (for example ProxyWarden) can set:
+
+```bash
+FLEET_WEBAPP_BIND_ADDR=0.0.0.0   # or a private IPv4 assigned to the host
+```
+
+The value must be a literal IPv4 address; the fleet refuses to boot on
+hostnames, `host:port` pairs or empty values. It is read at fleet start
+and applies to tenant compose files generated afterwards — existing
+stack compose files are not rewritten.
+
+`0.0.0.0` publishes every webapp port on **all** host interfaces. Before
+using it, block public access to the webapp range (with the current cap
+of 20: TCP `18081`–`18100`) at the provider firewall and/or
+`DOCKER-USER`/nftables, for IPv4 and IPv6, and verify the block from an
+external host. Docker's NAT can bypass UFW rules. The reverse proxy must
+target the host/node address (or the Docker host gateway), never
+`0.0.0.0`; when ProxyWarden runs in a bridge container, `127.0.0.1`
+means the proxy container itself.
+
 ## Security notes
 
 - This API is **root-equivalent**: it drives the docker daemon. Bind it
   to loopback, front it with TLS + access controls, keep the token long.
-- Per-tenant admin UIs stay on `127.0.0.1` — same posture as davpn2fa.
+- Per-tenant admin UIs stay on `127.0.0.1` unless
+  `FLEET_WEBAPP_BIND_ADDR` explicitly publishes them elsewhere — same
+  posture as davpn2fa.
 - Every mutation is scoped to whitelisted verbs; no arbitrary exec.
 - The SQLite registry holds allocations and status, never tenant secrets
   (those live in each stack's 0600 `.env`).

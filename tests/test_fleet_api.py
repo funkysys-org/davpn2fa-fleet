@@ -6,6 +6,11 @@ from fleet.docker_runner import FakeRunner
 TOKEN = "f" * 32
 
 
+@pytest.fixture(autouse=True)
+def _clear_ambient_webapp_bind(monkeypatch):
+    monkeypatch.delenv("FLEET_WEBAPP_BIND_ADDR", raising=False)
+
+
 @pytest.fixture()
 def fleet(tmp_path):
     runner = FakeRunner()
@@ -56,6 +61,50 @@ def test_boot_refuses_known_default(tmp_path):
                 "FLEET_DATA_DIR": str(tmp_path / "d"),
             }
         )
+
+
+def test_webapp_bind_defaults_to_loopback(tmp_path, monkeypatch):
+    monkeypatch.delenv("FLEET_WEBAPP_BIND_ADDR", raising=False)
+    app = create_app(
+        {
+            "FLEET_API_TOKEN": TOKEN,
+            "FLEET_DATA_DIR": str(tmp_path / "data"),
+        }
+    )
+    assert app.config["FLEET_WEBAPP_BIND_ADDR"] == "127.0.0.1"
+
+
+def test_webapp_bind_reads_the_environment(tmp_path, monkeypatch):
+    monkeypatch.setenv("FLEET_WEBAPP_BIND_ADDR", "0.0.0.0")
+    app = create_app(
+        {
+            "FLEET_API_TOKEN": TOKEN,
+            "FLEET_DATA_DIR": str(tmp_path / "data"),
+        }
+    )
+    assert app.config["FLEET_WEBAPP_BIND_ADDR"] == "0.0.0.0"
+
+
+def test_boot_rejects_an_invalid_webapp_bind_address(tmp_path):
+    with pytest.raises(RuntimeError, match="FLEET_WEBAPP_BIND_ADDR"):
+        create_app(
+            {
+                "FLEET_API_TOKEN": TOKEN,
+                "FLEET_DATA_DIR": str(tmp_path / "data"),
+                "FLEET_WEBAPP_BIND_ADDR": "0.0.0.0:5000",
+            }
+        )
+
+
+def test_docker_deploy_passes_webapp_bind_to_the_fleet():
+    compose = (
+        __import__("pathlib").Path(__file__).parents[1]
+        / "deploy" / "docker" / "compose.yml"
+    ).read_text()
+    assert (
+        'FLEET_WEBAPP_BIND_ADDR: '
+        '"${FLEET_WEBAPP_BIND_ADDR:-127.0.0.1}"'
+    ) in compose
 
 
 # ── auth ─────────────────────────────────────────────────────────────────────
@@ -282,6 +331,13 @@ def test_create_rejects_unknown_and_protected_env_keys(fleet):
     )
     assert r.status_code == 400
     assert "fleet-managed" in r.get_json()["error"]
+    r = c.post(
+        "/stacks",
+        json={"name": "alfa", "env": {"WEBAPP_BIND_ADDR": "0.0.0.0"}},
+        headers=H,
+    )
+    assert r.status_code == 400
+    assert "fleet-managed" in r.get_json()["error"]
 
 
 def test_create_validates_proto_dns_keysize(fleet):
@@ -311,6 +367,28 @@ def test_create_without_env_unchanged(fleet):
 
 
 # ── webapp include/exclude at create ─────────────────────────────────────────
+
+
+def test_webapp_compose_binds_loopback_by_default(fleet):
+    c, _ = fleet
+    assert _create(c).status_code == 200
+    compose = __import__("pathlib").Path(
+        c.application.config["FLEET_DATA_DIR"], "stacks", "alfa",
+        "docker-compose.yml"
+    ).read_text()
+    assert '- "127.0.0.1:${WEBAPP_PORT}:5000"' in compose
+
+
+def test_webapp_compose_uses_the_configured_bind_address(fleet):
+    c, _ = fleet
+    c.application.config["FLEET_WEBAPP_BIND_ADDR"] = "0.0.0.0"
+    assert _create(c).status_code == 200
+    compose = __import__("pathlib").Path(
+        c.application.config["FLEET_DATA_DIR"], "stacks", "alfa",
+        "docker-compose.yml"
+    ).read_text()
+    assert '- "0.0.0.0:${WEBAPP_PORT}:5000"' in compose
+    assert '- "127.0.0.1:${WEBAPP_PORT}:5000"' not in compose
 
 
 def test_create_without_webapp_is_a_pure_vpn_tenant(fleet):

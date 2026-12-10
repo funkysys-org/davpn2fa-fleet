@@ -9,6 +9,7 @@ Fail-loud boot (the davpn2fa philosophy, inherited):
 
 import functools
 import hmac
+import ipaddress
 import json
 import os
 import secrets
@@ -34,8 +35,8 @@ PASSTHROUGH_KEYS = {
     "EASYRSA_CERT_EXPIRE",
 }
 FLEET_MANAGED = {
-    "STACK", "VPN_PORT", "WEBAPP_PORT", "VPN_NETWORK", "SERVER_IP",
-    "ADMIN_EMAIL", "ADMIN_PASSWORD", "ADMIN_PASSWORD_HASH",
+    "STACK", "VPN_PORT", "WEBAPP_PORT", "WEBAPP_BIND_ADDR", "VPN_NETWORK",
+    "SERVER_IP", "ADMIN_EMAIL", "ADMIN_PASSWORD", "ADMIN_PASSWORD_HASH",
     "API_TOKEN", "FLASK_SECRET_KEY",
 }
 
@@ -99,6 +100,27 @@ def _validate_passthrough(env):
 TOKEN_MIN_LEN = 32
 
 
+def _validate_webapp_bind_addr(value):
+    """The node-level webapp bind must be a literal IPv4 address.
+
+    It lands in a docker compose port mapping, so hostnames, host:port
+    pairs and empty values are refused at boot instead of producing a
+    surprising publish (or a compose parse failure at first create).
+    """
+    if not isinstance(value, str):
+        raise RuntimeError(
+            "FLEET_WEBAPP_BIND_ADDR must be a literal IPv4 address"
+        )
+    try:
+        ipaddress.IPv4Address(value)
+    except ipaddress.AddressValueError:
+        raise RuntimeError(
+            "FLEET_WEBAPP_BIND_ADDR must be a literal IPv4 address "
+            "(e.g. 127.0.0.1 or 0.0.0.0)"
+        ) from None
+    return value
+
+
 def _err(msg: str, code: int):
     return jsonify(error=msg), code
 
@@ -136,6 +158,9 @@ def create_app(config_overrides=None):
             "FLEET_DATA_DIR", os.path.join(os.getcwd(), "data")
         ),
         OPENVPN_SERVER_IP=os.environ.get("OPENVPN_SERVER_IP", ""),
+        FLEET_WEBAPP_BIND_ADDR=os.environ.get(
+            "FLEET_WEBAPP_BIND_ADDR", "127.0.0.1"
+        ),
         FLEET_PROVISION_SYNC=os.environ.get("FLEET_PROVISION_SYNC", "") == "1",
         FLEET_INIT_PKI_TIMEOUT=int(
             os.environ.get("FLEET_INIT_PKI_TIMEOUT", "1800")
@@ -143,6 +168,8 @@ def create_app(config_overrides=None):
     )
     if config_overrides:
         app.config.update(config_overrides)
+
+    _validate_webapp_bind_addr(app.config["FLEET_WEBAPP_BIND_ADDR"])
 
     token = app.config.get("FLEET_API_TOKEN") or ""
     if (
@@ -292,11 +319,13 @@ def create_app(config_overrides=None):
             return run_or_fail(
                 stacks.create, conn, runner(), app.config["FLEET_DATA_DIR"],
                 name, alloc, server_ip, passthrough, with_webapp,
+                webapp_bind_addr=app.config["FLEET_WEBAPP_BIND_ADDR"],
             )
         return jsonify(stacks.start_provisioning(
             runner(), app.config["FLEET_DATA_DIR"], name, alloc,
             server_ip, passthrough, with_webapp,
             init_pki_timeout=app.config["FLEET_INIT_PKI_TIMEOUT"],
+            webapp_bind_addr=app.config["FLEET_WEBAPP_BIND_ADDR"],
         )), 202
 
     def _stack_or_404(name):

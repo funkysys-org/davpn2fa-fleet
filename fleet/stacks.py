@@ -65,8 +65,9 @@ WEBAPP_SERVICE = """\
     image: ghcr.io/funkysys-org/davpn2fa-webapp:latest
     restart: unless-stopped
     ports:
-      # admin UI: loopback only — front it with TLS if it must travel
-      - "127.0.0.1:${{WEBAPP_PORT}}:5000"
+      # admin UI bind is node-configured (loopback by default). Any
+      # non-loopback bind REQUIRES a firewall blocking public access.
+      - "{WEBAPP_BIND_ADDR}:${{WEBAPP_PORT}}:5000"
     volumes:
       - openvpn-data:/etc/openvpn/data
     environment:
@@ -84,13 +85,15 @@ WEBAPP_SERVICE = """\
 VOLUMES_BLOCK = "volumes:\n  openvpn-data:\n"
 
 
-def render_compose(creds: dict, with_webapp: bool) -> str:
+def render_compose(creds: dict, with_webapp: bool,
+                   webapp_bind_addr: str = "127.0.0.1") -> str:
     """Tenant compose: the openvpn data plane ALWAYS; the admin webapp
     only when the stack was created with it (webapp=false = a pure VPN
     tenant managed through the fleet API)."""
     parts = ["services:", OPENVPN_SERVICE.format(**creds)]
     if with_webapp:
-        parts.append(WEBAPP_SERVICE.format(**creds))
+        fmt = dict(creds, WEBAPP_BIND_ADDR=webapp_bind_addr)
+        parts.append(WEBAPP_SERVICE.format(**fmt))
     parts.append("volumes:\n  openvpn-data:")
     return "\n\n".join(parts) + "\n"
 
@@ -143,7 +146,8 @@ PROVISION_LOG = "provision.log"
 CREDS_FILE = "credentials.json"
 
 
-def _write_provision_files(data_dir, name, creds, with_webapp, alloc):
+def _write_provision_files(data_dir, name, creds, with_webapp, alloc,
+                           webapp_bind_addr="127.0.0.1"):
     """Compose + tenant .env + the show-once credentials file (0600,
     deleted at first fetch)."""
     env_vars = dict(creds)
@@ -154,7 +158,7 @@ def _write_provision_files(data_dir, name, creds, with_webapp, alloc):
     d = stack_dir(data_dir, name)
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, "docker-compose.yml"), "w") as fh:
-        fh.write(render_compose(creds, with_webapp))
+        fh.write(render_compose(creds, with_webapp, webapp_bind_addr))
     _write_env(os.path.join(d, ".env"), env_vars)
     if with_webapp:
         cpath = os.path.join(d, CREDS_FILE)
@@ -223,14 +227,16 @@ def _provision_thread(runner, data_dir, name, alloc, server_ip,
 def start_provisioning(runner, data_dir: str, name: str, alloc: dict,
                        server_ip: str, passthrough: dict | None = None,
                        with_webapp: bool = True,
-                       init_pki_timeout: int = None) -> dict:
+                       init_pki_timeout: int = None,
+                       webapp_bind_addr: str = "127.0.0.1") -> dict:
     """Async provisioning: files + show-once credentials NOW, the docker
     choreography in a background thread, 202 payload back. Progress
     streams into the stack's provision.log; the status walks
     provisioning -> running | error(+last_error)."""
     creds = mint_credentials(name, alloc, server_ip, passthrough,
                              with_webapp=with_webapp)
-    _write_provision_files(data_dir, name, creds, with_webapp, alloc)
+    _write_provision_files(data_dir, name, creds, with_webapp, alloc,
+                           webapp_bind_addr)
     t = threading.Thread(
         target=_provision_thread,
         args=(runner, data_dir, name, alloc, server_ip, passthrough,
@@ -253,7 +259,8 @@ def start_provisioning(runner, data_dir: str, name: str, alloc: dict,
 
 def create(conn, runner, data_dir: str, name: str, alloc: dict,
            server_ip: str, passthrough: dict | None = None,
-           with_webapp: bool = True) -> dict:
+           with_webapp: bool = True,
+           webapp_bind_addr: str = "127.0.0.1") -> dict:
     """Provision a tenant: files -> up -> init-pki -> restart -> running.
 
     Any docker failure marks the stack 'error' in the registry and
@@ -269,7 +276,7 @@ def create(conn, runner, data_dir: str, name: str, alloc: dict,
     d = stack_dir(data_dir, name)
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, "docker-compose.yml"), "w") as fh:
-        fh.write(render_compose(creds, with_webapp))
+        fh.write(render_compose(creds, with_webapp, webapp_bind_addr))
     _write_env(os.path.join(d, ".env"), env_vars)
 
     # the verify step makes "init-pki ran properly" a FLEET-verified

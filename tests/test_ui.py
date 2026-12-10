@@ -14,6 +14,7 @@ def client(tmp_path):
         {
             "FLEET_API_TOKEN": TOKEN,
             "FLEET_DATA_DIR": str(tmp_path / "data"),
+            "FLEET_WEBAPP_BIND_ADDR": "127.0.0.1",
         }
     )
     app.testing = True

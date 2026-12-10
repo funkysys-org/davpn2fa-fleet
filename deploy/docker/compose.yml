@@ -20,6 +20,9 @@ services:
       FLEET_DATA_DIR: /app/data
       # REQUIRED for stack creation — the IP baked into client profiles
       OPENVPN_SERVER_IP: "${OPENVPN_SERVER_IP:-}"
+      # tenant admin UI host bind: loopback by default. A non-loopback
+      # value requires a firewall blocking public access to the UI ports.
+      FLEET_WEBAPP_BIND_ADDR: "${FLEET_WEBAPP_BIND_ADDR:-127.0.0.1}"
     healthcheck:
       # the image ships curl; /healthz is open by design
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8400/healthz"]
