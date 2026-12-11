@@ -33,6 +33,7 @@ PASSTHROUGH_KEYS = {
     "EASYRSA_KEY_SIZE",
     "EASYRSA_CA_EXPIRE",
     "EASYRSA_CERT_EXPIRE",
+    "MAX_VPN_USERS",
 }
 FLEET_MANAGED = {
     "STACK", "VPN_PORT", "WEBAPP_PORT", "WEBAPP_BIND_ADDR", "VPN_NETWORK",
@@ -95,6 +96,11 @@ def _validate_passthrough(env):
         elif key in ("EASYRSA_CA_EXPIRE", "EASYRSA_CERT_EXPIRE"):
             if not value.isdigit() or int(value) < 1:
                 raise ValueError(f"env '{key}' must be a positive integer")
+        elif key == "MAX_VPN_USERS":
+            if not value.isdigit():
+                raise ValueError(
+                    "MAX_VPN_USERS must be a non-negative integer"
+                )
         out[key] = value
     return out
 TOKEN_MIN_LEN = 32

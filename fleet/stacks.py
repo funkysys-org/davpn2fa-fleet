@@ -53,6 +53,7 @@ OPENVPN_SERVICE = """\
       EASYRSA_KEY_SIZE: "${{EASYRSA_KEY_SIZE:-4096}}"
       EASYRSA_CA_EXPIRE: "${{EASYRSA_CA_EXPIRE:-3650}}"
       EASYRSA_CERT_EXPIRE: "${{EASYRSA_CERT_EXPIRE:-825}}"
+      MAX_VPN_USERS: "${{MAX_VPN_USERS:-0}}"
     logging:
       driver: json-file
       options:
@@ -75,6 +76,7 @@ WEBAPP_SERVICE = """\
       ADMIN_PASSWORD_HASH: "${{ADMIN_PASSWORD_HASH}}"
       API_TOKEN: "${{API_TOKEN}}"
       FLASK_SECRET_KEY: "${{FLASK_SECRET_KEY}}"
+      MAX_VPN_USERS: "${{MAX_VPN_USERS:-0}}"
     logging:
       driver: json-file
       options:

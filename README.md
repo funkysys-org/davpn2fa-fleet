@@ -130,6 +130,12 @@ Then manage users of that stack through the same API — every call is
 the davpn2fa CLI, validated at the edge (usernames `[a-zA-Z0-9_-]{1,32}`,
 argv-only, no shell).
 
+Optional create-time `env` passthrough includes `MAX_VPN_USERS`
+(`0` = unlimited). It is written to the tenant `.env` and injected into
+**both** the openvpn and webapp containers, so the CLI and the webapp
+enforce the same quota. The count includes valid and expired
+certificates; revoked certificates do not occupy a slot.
+
 ## Change a running stack's env (manual)
 
 Stack env is set at create time and the fleet has no "edit env"

@@ -305,6 +305,44 @@ def test_create_passes_static_routes_into_the_tenant_env(fleet):
     assert "OPENVPN_STATIC_ROUTES" in compose
 
 
+def test_create_passes_max_vpn_users_to_both_services(fleet):
+    c, _ = fleet
+    r = c.post(
+        "/stacks",
+        json={"name": "alfa", "env": {"MAX_VPN_USERS": "5"}},
+        headers=H,
+    )
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert r.get_json()["env_applied"]["MAX_VPN_USERS"] == "5"
+
+    stack_dir = __import__("pathlib").Path(
+        c.application.config["FLEET_DATA_DIR"], "stacks", "alfa"
+    )
+    assert "MAX_VPN_USERS='5'" in (stack_dir / ".env").read_text()
+    compose = (stack_dir / "docker-compose.yml").read_text()
+    assert compose.count("MAX_VPN_USERS") >= 2
+    assert 'MAX_VPN_USERS: "${MAX_VPN_USERS:-0}"' in compose
+
+
+def test_create_validates_max_vpn_users(fleet):
+    c, _ = fleet
+    for bad in ("-1", "abc", "1.5"):
+        r = c.post(
+            "/stacks",
+            json={"name": "alfa", "env": {"MAX_VPN_USERS": bad}},
+            headers=H,
+        )
+        assert r.status_code == 400, bad
+        assert "MAX_VPN_USERS" in r.get_json()["error"]
+
+    ok = c.post(
+        "/stacks",
+        json={"name": "alfa", "env": {"MAX_VPN_USERS": "0"}},
+        headers=H,
+    )
+    assert ok.status_code == 200, ok.get_data(as_text=True)
+
+
 def test_create_rejects_bare_ip_and_bad_cidr(fleet):
     c, _ = fleet
     for bad in ("10.1.2.3", "300.1.2.3/8", "not-a-route"):
