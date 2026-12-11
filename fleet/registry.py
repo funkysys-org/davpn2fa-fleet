@@ -46,6 +46,11 @@ def connect(data_dir: str) -> sqlite3.Connection:
                 "ALTER TABLE stacks ADD COLUMN "
                 "creds_revealed INTEGER NOT NULL DEFAULT 0"
             )
+    if "max_users" not in cols:
+        with conn:
+            conn.execute(
+                "ALTER TABLE stacks ADD COLUMN max_users INTEGER"
+            )
     return conn
 
 
@@ -60,7 +65,8 @@ def _ensure_schema(conn):
                status      TEXT NOT NULL DEFAULT 'created',
                webapp      INTEGER NOT NULL DEFAULT 1,
                last_error  TEXT,
-               creds_revealed INTEGER NOT NULL DEFAULT 0
+               creds_revealed INTEGER NOT NULL DEFAULT 0,
+               max_users   INTEGER
            )"""
     )
     conn.commit()
@@ -74,7 +80,8 @@ def validate_name(name: str) -> str:
     return name
 
 
-def allocate(conn, name: str, with_webapp: bool = True):
+def allocate(conn, name: str, with_webapp: bool = True,
+             max_users: int | None = None):
     """Reserve the next free (vpn_port, web_port, subnet) for a new stack.
     Raises RuntimeError when the host cap is reached. web_port is always
     allocated (bookkeeping) but only USED when with_webapp — the tenant
@@ -98,13 +105,15 @@ def allocate(conn, name: str, with_webapp: bool = True):
                    if o not in used_sub)
         conn.execute(
             """INSERT INTO stacks (name, vpn_port, web_port, subnet_n,
-                                   created_at, status, webapp)
-               VALUES (?, ?, ?, ?, datetime('now'), 'created', ?)""",
-            (name, vpn, web, sub, 1 if with_webapp else 0),
+                                   created_at, status, webapp, max_users)
+               VALUES (?, ?, ?, ?, datetime('now'), 'created', ?, ?)""",
+            (
+                name, vpn, web, sub, 1 if with_webapp else 0, max_users
+            ),
         )
     return {
         "name": name, "vpn_port": vpn, "web_port": web, "subnet_n": sub,
-        "webapp": bool(with_webapp),
+        "webapp": bool(with_webapp), "max_users": max_users,
     }
 
 

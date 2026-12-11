@@ -343,6 +343,104 @@ def test_create_validates_max_vpn_users(fleet):
     assert ok.status_code == 200, ok.get_data(as_text=True)
 
 
+def test_create_accepts_first_class_max_users(fleet):
+    c, _ = fleet
+    r = c.post(
+        "/stacks",
+        json={"name": "alfa", "max_users": 5},
+        headers=H,
+    )
+    assert r.status_code == 200, r.get_data(as_text=True)
+    body = r.get_json()
+    assert body["max_users"] == 5
+    assert body["env_applied"]["MAX_VPN_USERS"] == "5"
+
+    stack_dir = __import__("pathlib").Path(
+        c.application.config["FLEET_DATA_DIR"], "stacks", "alfa"
+    )
+    assert "MAX_VPN_USERS='5'" in (stack_dir / ".env").read_text()
+
+    one = c.get("/stacks/alfa", headers=H).get_json()
+    assert one["max_users"] == 5
+    listed = c.get("/stacks", headers=H).get_json()["stacks"][0]
+    assert listed["max_users"] == 5
+
+
+def test_create_max_users_defaults_to_unlimited(fleet):
+    c, _ = fleet
+    r = c.post("/stacks", json={"name": "alfa"}, headers=H)
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert r.get_json()["max_users"] == 0
+    assert c.get("/stacks/alfa", headers=H).get_json()["max_users"] == 0
+
+
+def test_create_max_users_validation_and_conflict(fleet):
+    c, _ = fleet
+    for bad in (-1, "5", True, 1.5):
+        r = c.post(
+            "/stacks",
+            json={"name": "alfa", "max_users": bad},
+            headers=H,
+        )
+        assert r.status_code == 400, (bad, r.get_data(as_text=True))
+        assert "max_users" in r.get_json()["error"]
+
+    conflict = c.post(
+        "/stacks",
+        json={
+            "name": "alfa",
+            "max_users": 5,
+            "env": {"MAX_VPN_USERS": "4"},
+        },
+        headers=H,
+    )
+    assert conflict.status_code == 400
+    assert "max_users" in conflict.get_json()["error"]
+
+    from_env = c.post(
+        "/stacks",
+        json={"name": "alfa", "env": {"MAX_VPN_USERS": "7"}},
+        headers=H,
+    )
+    assert from_env.status_code == 200, from_env.get_data(as_text=True)
+    assert from_env.get_json()["max_users"] == 7
+
+    both = c.post(
+        "/stacks",
+        json={
+            "name": "beta",
+            "max_users": 0,
+            "env": {"MAX_VPN_USERS": "0"},
+        },
+        headers=H,
+    )
+    assert both.status_code == 200, both.get_data(as_text=True)
+    assert both.get_json()["max_users"] == 0
+
+
+def test_stack_max_users_is_read_live_from_tenant_env(fleet):
+    c, _ = fleet
+    created = c.post(
+        "/stacks",
+        json={"name": "alfa", "max_users": 5},
+        headers=H,
+    )
+    assert created.status_code == 200, created.get_data(as_text=True)
+    stack_dir = __import__("pathlib").Path(
+        c.application.config["FLEET_DATA_DIR"], "stacks", "alfa"
+    )
+    env_path = stack_dir / ".env"
+    env_path.write_text(
+        env_path.read_text().replace(
+            "MAX_VPN_USERS='5'", "MAX_VPN_USERS='9'"
+        )
+    )
+
+    assert c.get("/stacks/alfa", headers=H).get_json()["max_users"] == 9
+    listed = c.get("/stacks", headers=H).get_json()["stacks"][0]
+    assert listed["max_users"] == 9
+
+
 def test_create_rejects_bare_ip_and_bad_cidr(fleet):
     c, _ = fleet
     for bad in ("10.1.2.3", "300.1.2.3/8", "not-a-route"):
@@ -655,6 +753,19 @@ def test_async_create_202_then_running_then_creds_once(fleet_async):
     r = c.get("/stacks/async/credentials", headers=H)
     assert r.status_code == 410
     assert "revealed" in r.get_json()["error"]
+
+
+def test_async_create_exposes_max_users(fleet_async):
+    c, _ = fleet_async
+    r = c.post(
+        "/stacks",
+        json={"name": "asyncq", "webapp": False, "max_users": 3},
+        headers=H,
+    )
+    assert r.status_code == 202, r.get_data(as_text=True)
+    assert r.get_json()["max_users"] == 3
+    st = _await_status(c, "asyncq", ("running", "error"))
+    assert st["max_users"] == 3
 
 
 def test_async_failure_sets_error_and_last_error(fleet_async):

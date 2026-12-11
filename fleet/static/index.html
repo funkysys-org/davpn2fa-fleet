@@ -117,9 +117,12 @@
         <option value="udp">udp</option><option value="tcp">tcp</option></select>
       <select id="c-keysize"><option value="">key: 4096 (default)</option>
         <option>2048</option><option>3072</option><option>4096</option></select>
+      <input id="c-max-users" type="number" min="0" step="1"
+             placeholder="max VPN users (0 = unlimited)" style="width:230px">
     </div>
     <div class="msg">env keys allowed: OPENVPN_STATIC_ROUTES, OPENVPN_DNS1/2,
-OPENVPN_PROTO, EASYRSA_KEY_SIZE, EASYRSA_CA_EXPIRE, EASYRSA_CERT_EXPIRE —
+OPENVPN_PROTO, EASYRSA_KEY_SIZE, EASYRSA_CA_EXPIRE, EASYRSA_CERT_EXPIRE,
+MAX_VPN_USERS (or the max_users field) —
 everything fleet-managed (ports, subnet, credentials) is rejected.</div>
     <div id="create-out"></div>
   </section>
@@ -128,7 +131,7 @@ everything fleet-managed (ports, subnet, credentials) is rejected.</div>
   <section id="stacksbox" class="hide">
     <h2>Stacks <button style="float:right" onclick="refresh()">↻</button></h2>
     <table><thead><tr>
-      <th>NAME</th><th>STATUS</th><th>VPN</th><th>ADMIN UI</th><th>STATIC ROUTES</th><th>ACTIONS</th>
+      <th>NAME</th><th>STATUS</th><th>VPN</th><th>ADMIN UI</th><th>MAX USERS</th><th>STATIC ROUTES</th><th>ACTIONS</th>
     </tr></thead><tbody id="stackrows"></tbody></table>
   </section>
 
@@ -203,6 +206,7 @@ async function refresh() {
       `<td><b>${s.name}</b></td><td><span class="chip ${s.status}">${s.status}</span></td>` +
       `<td class="muted">:${s.vpn_port}/udp</td>` +
       `<td class="muted">${s.webapp ? `<a href="http://127.0.0.1:${s.web_port}" target="_blank">:${s.web_port}</a>` : "—"}</td>` +
+      `<td class="muted">${s.max_users === null || s.max_users === undefined ? "—" : (s.max_users === 0 ? "unlimited" : s.max_users)}</td>` +
       `<td class="muted">${s.static_routes ? s.static_routes : "full-tunnel"}</td>` +
       "<td></td>";
     const td = tr.lastElementChild;
@@ -361,6 +365,12 @@ async function create() {
     note("create blocked: " + routesErr);
     return;
   }
+  const maxRaw = $("c-max-users").value.trim();
+  if (maxRaw !== "" && !/^\d+$/.test(maxRaw)) {
+    $("create-out").innerHTML = `<p class="muted" style="color:var(--red)">NOT SENT — max users must be a non-negative integer</p>`;
+    note("create blocked: invalid max users");
+    return;
+  }
   const env = {};
   if ($("c-routes").value.trim()) env.OPENVPN_STATIC_ROUTES = $("c-routes").value.trim();
   if ($("c-dns1").value.trim()) env.OPENVPN_DNS1 = $("c-dns1").value.trim();
@@ -369,14 +379,16 @@ async function create() {
   if ($("c-keysize").value) env.EASYRSA_KEY_SIZE = $("c-keysize").value;
   note("provisioning " + $("c-name").value +
      "… (init-pki included — can take minutes on RSA-4096)");
+  const payload = {
+    name: $("c-name").value.trim(), env, webapp: $("c-webapp").checked,
+  };
+  if (maxRaw !== "") payload.max_users = Number(maxRaw);
   const j = await api("/stacks", {
     method: "POST",
-    body: JSON.stringify({
-      name: $("c-name").value.trim(), env, webapp: $("c-webapp").checked,
-    }),
+    body: JSON.stringify(payload),
   });
   if (j.status === "provisioning") {
-    $("c-name").value = ""; $("c-routes").value = "";
+    $("c-name").value = ""; $("c-routes").value = ""; $("c-max-users").value = "";
     $("create-out").innerHTML = `<div class="once">ACCEPTED — provisioning ${j.name} in the background…</div>`;
     await pollProvision(j.name, j.webapp);
     return;
@@ -391,7 +403,7 @@ ui:   ${j.admin_ui}</div>
     : `<div class="once">VPN-ONLY STACK CREATED (no admin webapp)
 vpn: ${j.vpn_endpoint}</div>
 <p class="muted">manage the users of this stack from the Users panel below.</p>`;
-  $("c-name").value = ""; $("c-routes").value = "";
+  $("c-name").value = ""; $("c-routes").value = ""; $("c-max-users").value = "";
   await refresh();
 }
 async function openUsers(name) {

@@ -252,6 +252,7 @@ def start_provisioning(runner, data_dir: str, name: str, alloc: dict,
         "webapp": with_webapp,
         "vpn_endpoint": f"{server_ip or '<server-ip>'}:{alloc['vpn_port']}/udp",
         "subnet": f"{VPN_NETWORK_FMT.format(n=alloc['subnet_n'])}/24",
+        "max_users": alloc.get("max_users", 0),
         "env_applied": dict(passthrough or {}),
         "note": ("provisioning runs in the background — poll "
                  "GET /stacks/<name>; fetch the show-once credentials "
@@ -313,6 +314,7 @@ def create(conn, runner, data_dir: str, name: str, alloc: dict,
         "webapp": with_webapp,
         "vpn_endpoint": f"{server_ip or '<server-ip>'}:{alloc['vpn_port']}/udp",
         "subnet": f"{VPN_NETWORK_FMT.format(n=alloc['subnet_n'])}/24",
+        "max_users": alloc.get("max_users", 0),
         "env_applied": dict(passthrough or {}),
     }
     if with_webapp:
@@ -366,6 +368,31 @@ def read_static_routes(data_dir: str, name: str) -> str:
     except OSError:
         pass
     return ""
+
+
+def read_max_users(data_dir: str, name: str, fallback=None):
+    """The stack's MAX_VPN_USERS as the tenant .env has it RIGHT NOW.
+
+    Read live for the same reason as static routes: the documented
+    manual env-change path must be reflected without a registry write.
+    Returns the fallback (the registry value) when the key is absent
+    or malformed.
+    """
+    env_path = os.path.join(stack_dir(data_dir, name), ".env")
+    try:
+        with open(env_path) as fh:
+            for line in fh:
+                if line.startswith("MAX_VPN_USERS="):
+                    raw = (
+                        line.split("=", 1)[1]
+                        .strip()
+                        .strip("'")
+                        .strip('"')
+                    )
+                    return int(raw) if raw.isdigit() else fallback
+    except OSError:
+        pass
+    return fallback
 
 
 def update(conn, runner, data_dir: str, name: str) -> None:

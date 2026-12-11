@@ -103,6 +103,40 @@ def _validate_passthrough(env):
                 )
         out[key] = value
     return out
+
+
+def _resolve_max_users(body, passthrough):
+    """First-class max_users with env.MAX_VPN_USERS compatibility.
+
+    Returns the quota to persist on the stack. An explicit max_users
+    wins over the plan-less default (0 = unlimited); when both forms
+    are supplied they must agree. The value is mirrored into the
+    passthrough env so the tenant .env and compose receive it.
+    """
+    has_field = "max_users" in body
+    env_value = passthrough.get("MAX_VPN_USERS")
+    if has_field:
+        value = body.get("max_users")
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or value < 0
+        ):
+            raise ValueError("max_users must be a non-negative integer")
+        if env_value is not None and env_value != str(value):
+            raise ValueError(
+                "max_users conflicts with env.MAX_VPN_USERS"
+            )
+        max_users = value
+    elif env_value is not None:
+        max_users = int(env_value)
+    else:
+        max_users = 0
+    if has_field or env_value is not None:
+        passthrough["MAX_VPN_USERS"] = str(max_users)
+    return max_users
+
+
 TOKEN_MIN_LEN = 32
 
 
@@ -287,6 +321,11 @@ def create_app(config_overrides=None):
                   type: boolean
                   default: true
                   description: "include the davpn2fa-webapp admin UI container (false = pure VPN tenant, managed via the fleet API)"
+                max_users:
+                  type: integer
+                  minimum: 0
+                  default: 0
+                  description: "Maximum non-revoked VPN users (valid + expired). 0 = unlimited. Overrides env.MAX_VPN_USERS."
                 env:
                   type: object
                   description: "passthrough options (OPENVPN_STATIC_ROUTES, DNS, PROTO, EASYRSA_*) — fleet-managed keys are rejected"
@@ -316,7 +355,10 @@ def create_app(config_overrides=None):
             with_webapp = body.get("webapp", True)
             if not isinstance(with_webapp, bool):
                 raise ValueError("webapp must be a boolean (true/false)")
-            alloc = registry.allocate(conn, name, with_webapp=with_webapp)
+            max_users = _resolve_max_users(body, passthrough)
+            alloc = registry.allocate(
+                conn, name, with_webapp=with_webapp, max_users=max_users
+            )
         except (ValueError, RuntimeError) as exc:
             return _err(str(exc), 400 if isinstance(exc, ValueError) else 409)
         if app.config.get("FLEET_PROVISION_SYNC"):
@@ -356,6 +398,11 @@ def create_app(config_overrides=None):
             row["static_routes"] = stacks.read_static_routes(
                 app.config["FLEET_DATA_DIR"], row["name"]
             )
+            row["max_users"] = stacks.read_max_users(
+                app.config["FLEET_DATA_DIR"],
+                row["name"],
+                row.get("max_users"),
+            )
         return jsonify(stacks=rows)
 
     @app.get("/stacks/<name>")
@@ -377,6 +424,9 @@ def create_app(config_overrides=None):
             return _err("no such stack", 404)
         st["static_routes"] = stacks.read_static_routes(
             app.config["FLEET_DATA_DIR"], name
+        )
+        st["max_users"] = stacks.read_max_users(
+            app.config["FLEET_DATA_DIR"], name, st.get("max_users")
         )
         return jsonify(st)
 

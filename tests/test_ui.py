@@ -119,6 +119,13 @@ def test_webapp_checkbox_unchecked_by_default(client):
     assert "checked" not in box_line, box_line.strip()
 
 
+def test_ui_exposes_max_users(client):
+    body = client.get("/").get_data(as_text=True)
+    assert 'id="c-max-users"' in body
+    assert "<th>MAX USERS</th>" in body
+    assert "max_users" in body
+
+
 def test_stacks_table_layout(client):
     """The agreed layout: NAME STATUS VPN ADMIN-UI STATIC-ROUTES ACTIONS
     — no webapp column, the routes column is back (the API always

@@ -49,6 +49,15 @@ def test_spec_covers_every_route_group(client):
         assert expected in paths, f"route missing from the spec: {expected}"
 
 
+def test_create_schema_exposes_max_users(client):
+    spec = client.get("/apispec_1.json").get_json()
+    post = spec["paths"]["/stacks"]["post"]
+    body = next(p for p in post["parameters"] if p["in"] == "body")
+    props = body["schema"]["properties"]
+    assert props["max_users"]["type"] == "integer"
+    assert props["max_users"]["minimum"] == 0
+
+
 def test_spec_routes_declare_bearer_security(client):
     spec = client.get("/apispec_1.json").get_json()
     for path, methods in spec["paths"].items():

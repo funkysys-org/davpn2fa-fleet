@@ -136,6 +136,13 @@ Optional create-time `env` passthrough includes `MAX_VPN_USERS`
 enforce the same quota. The count includes valid and expired
 certificates; revoked certificates do not occupy a slot.
 
+The create API also accepts a first-class `max_users` integer
+(`0` = unlimited), documented in Swagger and exposed by the console's
+**Max VPN users** field. It is persisted on the stack and shown in the
+stack list; when both `max_users` and `env.MAX_VPN_USERS` are supplied
+they must match. The list reads the tenant `.env` live, so a manual
+quota change is reflected without a registry write.
+
 ## Change a running stack's env (manual)
 
 Stack env is set at create time and the fleet has no "edit env"
