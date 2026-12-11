@@ -77,6 +77,7 @@ WEBAPP_SERVICE = """\
       API_TOKEN: "${{API_TOKEN}}"
       FLASK_SECRET_KEY: "${{FLASK_SECRET_KEY}}"
       MAX_VPN_USERS: "${{MAX_VPN_USERS:-0}}"
+      OPENVPN_SERVER_IP: "${{SERVER_IP}}"
     logging:
       driver: json-file
       options:

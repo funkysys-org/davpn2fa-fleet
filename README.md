@@ -137,6 +137,10 @@ Optional create-time `env` passthrough includes `MAX_VPN_USERS`
 enforce the same quota. The count includes valid and expired
 certificates; revoked certificates do not occupy a slot.
 
+New tenant compose files also pass `OPENVPN_SERVER_IP` (rendered from
+`SERVER_IP`) to the webapp service. Existing stack compose files are
+snapshots: this template change applies to newly created stacks only.
+
 The create API also accepts a first-class `max_users` integer
 (`0` = unlimited), documented in Swagger and exposed by the console's
 **Max VPN users** field. It is persisted on the stack and shown in the

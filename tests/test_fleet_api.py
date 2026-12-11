@@ -517,6 +517,25 @@ def test_update_max_users_reports_docker_timeout(fleet):
     assert "docker timed out" in response.get_json()["error"]
 
 
+def test_webapp_compose_receives_openvpn_server_ip(fleet):
+    c, _ = fleet
+    response = c.post(
+        "/stacks",
+        json={"name": "alfa", "webapp": True},
+        headers=H,
+    )
+    assert response.status_code == 200, response.get_data(as_text=True)
+
+    compose = __import__("pathlib").Path(
+        c.application.config["FLEET_DATA_DIR"],
+        "stacks",
+        "alfa",
+        "docker-compose.yml",
+    ).read_text()
+    webapp = compose.split("  webapp:\n", 1)[1]
+    assert 'OPENVPN_SERVER_IP: "${SERVER_IP}"' in webapp
+
+
 def test_create_max_users_defaults_to_unlimited(fleet):
     c, _ = fleet
     r = c.post("/stacks", json={"name": "alfa"}, headers=H)
