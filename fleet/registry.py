@@ -139,6 +139,14 @@ def mark_credentials_revealed(conn, name: str):
         )
 
 
+def set_max_users(conn, name: str, max_users: int):
+    with conn:
+        conn.execute(
+            "UPDATE stacks SET max_users = ? WHERE name = ?",
+            (max_users, name),
+        )
+
+
 def delete(conn, name: str):
     with conn:
         conn.execute("DELETE FROM stacks WHERE name = ?", (name,))

@@ -430,6 +430,75 @@ def create_app(config_overrides=None):
         )
         return jsonify(st)
 
+    @app.post("/stacks/<name>/max_users")
+    @require_token
+    def set_stack_max_users(name):
+        """Change the VPN user quota of an existing stack.
+        ---
+        tags: [stacks]
+        security:
+          - bearerAuth: []
+        parameters:
+          - {in: path, name: name, required: true, type: string}
+          - in: body
+            name: body
+            required: true
+            schema:
+              type: object
+              required: [max_users]
+              properties:
+                max_users:
+                  type: integer
+                  minimum: 0
+                  description: "0 = unlimited"
+        responses:
+          200: {description: quota updated and applied}
+          400: {description: invalid max_users}
+          404: {description: no such stack}
+          409: {description: stack is not running}
+          502: {description: docker failed}
+        """
+        st = _stack_or_404(name)
+        if st is None:
+            return _err("no such stack", 404)
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return _err("JSON body must be an object", 400)
+        unknown = sorted(set(body) - {"max_users"})
+        if unknown:
+            return _err(
+                f"unknown field(s): {', '.join(unknown)}", 400
+            )
+        value = body.get("max_users")
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or value < 0
+        ):
+            return _err("max_users must be a non-negative integer", 400)
+        if st["status"] != "running":
+            return _err("stack is not running", 409)
+
+        data_dir = app.config["FLEET_DATA_DIR"]
+        stacks.write_max_users(data_dir, name, value)
+        registry.set_max_users(conn, name, value)
+        try:
+            proc = runner().compose(
+                name,
+                "--project-directory",
+                stacks.stack_dir(data_dir, name),
+                "up",
+                "-d",
+            )
+        except RuntimeError as exc:
+            return _err(str(exc), 502)
+        if proc.returncode != 0:
+            return _err(
+                "docker up failed: " + (proc.stderr or proc.stdout or "")[-400:],
+                502,
+            )
+        return jsonify(name=name, max_users=value, status="updated")
+
     @app.get("/stacks/<name>/credentials")
     @require_token
     def stack_credentials(name):

@@ -24,6 +24,7 @@ FLEET API ── registry (SQLite: names, ports, subnets, status)
 | GET | `/stacks` · `/stacks/<name>` | list / detail (status, ports, subnet) |
 | POST | `/stacks/<name>/start · /stop · /restart` | lifecycle |
 | POST | `/stacks/<name>/update` | `compose pull` + `up -d` (fresh GHCR images) |
+| POST | `/stacks/<name>/max_users` `{max_users}` | update an existing stack's VPN user quota |
 | DELETE | `/stacks/<name>?purge=true` | remove (purge **deletes volumes — irreversible**) |
 | POST | `/stacks/<name>/users` `{username, totp}` | `add-user` |
 | GET | `/stacks/<name>/users` | `list-users --json` |
@@ -143,10 +144,17 @@ stack list; when both `max_users` and `env.MAX_VPN_USERS` are supplied
 they must match. The list reads the tenant `.env` live, so a manual
 quota change is reflected without a registry write.
 
+For an existing **running** stack, `POST /stacks/<name>/max_users`
+with `{"max_users": N}` updates the tenant `.env` and registry, then
+runs `compose up -d` to apply it — no image pull, no volume changes.
+The response is `{"name", "max_users", "status": "updated"}`. Invalid
+values are rejected, stopped stacks answer 409, and the containers
+restart briefly; PKI, users and TOTP seeds are preserved.
+
 ## Change a running stack's env (manual)
 
-Stack env is set at create time and the fleet has no "edit env"
-endpoint — by design for now. To change a passthrough value (e.g.
+Stack env is set at create time and the fleet has no generic "edit
+env" endpoint — by design for now. To change a passthrough value (e.g.
 `OPENVPN_STATIC_ROUTES`) on a stack that already exists:
 
 ```bash

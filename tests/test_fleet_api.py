@@ -117,6 +117,7 @@ def test_routes_require_token(fleet):
         ("/stacks", "get"),
         ("/stacks/alfa", "get"),
         ("/stacks/alfa/stop", "post"),
+        ("/stacks/alfa/max_users", "post"),
         ("/stacks/alfa", "delete"),
     ):
         r = c.open(path, method=method)
@@ -364,6 +365,156 @@ def test_create_accepts_first_class_max_users(fleet):
     assert one["max_users"] == 5
     listed = c.get("/stacks", headers=H).get_json()["stacks"][0]
     assert listed["max_users"] == 5
+
+
+def test_update_max_users_on_an_existing_stack(fleet):
+    c, runner = fleet
+    created = c.post(
+        "/stacks",
+        json={"name": "alfa", "max_users": 2},
+        headers=H,
+    )
+    assert created.status_code == 200, created.get_data(as_text=True)
+    stack_dir = __import__("pathlib").Path(
+        c.application.config["FLEET_DATA_DIR"], "stacks", "alfa"
+    )
+    before = (stack_dir / ".env").read_text()
+    runner.calls.clear()
+
+    response = c.post(
+        "/stacks/alfa/max_users",
+        json={"max_users": 9},
+        headers=H,
+    )
+
+    assert response.status_code == 200, response.get_data(as_text=True)
+    assert response.get_json() == {
+        "name": "alfa",
+        "max_users": 9,
+        "status": "updated",
+    }
+    after = (stack_dir / ".env").read_text()
+    assert "MAX_VPN_USERS='9'" in after
+    assert "MAX_VPN_USERS='2'" not in after
+    for line in before.splitlines():
+        if not line.startswith("MAX_VPN_USERS="):
+            assert line in after
+    assert c.get("/stacks/alfa", headers=H).get_json()["max_users"] == 9
+
+    from fleet import registry
+
+    conn = registry.connect(c.application.config["FLEET_DATA_DIR"])
+    try:
+        assert registry.get(conn, "alfa")["max_users"] == 9
+    finally:
+        conn.close()
+
+    calls = [" ".join(call) for call in runner.calls]
+    assert any(call.endswith(" up -d") for call in calls)
+    assert not any(" pull" in call for call in calls)
+
+
+def test_update_max_users_validation_and_missing_stack(fleet):
+    c, _ = fleet
+    created = c.post(
+        "/stacks",
+        json={"name": "alfa", "max_users": 2},
+        headers=H,
+    )
+    assert created.status_code == 200
+    for bad in (-1, "5", True, 1.5, None):
+        response = c.post(
+            "/stacks/alfa/max_users",
+            json={"max_users": bad},
+            headers=H,
+        )
+        assert response.status_code == 400, (bad, response.get_data(as_text=True))
+        assert "max_users" in response.get_json()["error"]
+
+    missing = c.post(
+        "/stacks/missing/max_users",
+        json={"max_users": 4},
+        headers=H,
+    )
+    assert missing.status_code == 404
+
+    stack_dir = __import__("pathlib").Path(
+        c.application.config["FLEET_DATA_DIR"], "stacks", "alfa"
+    )
+    assert "MAX_VPN_USERS='2'" in (stack_dir / ".env").read_text()
+
+
+def test_update_max_users_refuses_a_stopped_stack(fleet):
+    c, runner = fleet
+    created = c.post(
+        "/stacks",
+        json={"name": "alfa", "max_users": 2},
+        headers=H,
+    )
+    assert created.status_code == 200
+    stopped = c.post("/stacks/alfa/stop", headers=H)
+    assert stopped.status_code == 200
+    runner.calls.clear()
+
+    response = c.post(
+        "/stacks/alfa/max_users",
+        json={"max_users": 9},
+        headers=H,
+    )
+
+    assert response.status_code == 409
+    assert runner.calls == []
+    stack_dir = __import__("pathlib").Path(
+        c.application.config["FLEET_DATA_DIR"], "stacks", "alfa"
+    )
+    assert "MAX_VPN_USERS='2'" in (stack_dir / ".env").read_text()
+
+
+def test_update_max_users_reports_docker_failure(fleet):
+    c, runner = fleet
+    created = c.post(
+        "/stacks",
+        json={"name": "alfa", "max_users": 2},
+        headers=H,
+    )
+    assert created.status_code == 200
+    runner.queue(
+        lambda argv: argv[-2:] == ["up", "-d"],
+        returncode=1,
+        stderr="docker exploded",
+    )
+
+    response = c.post(
+        "/stacks/alfa/max_users",
+        json={"max_users": 9},
+        headers=H,
+    )
+
+    assert response.status_code == 502
+    assert "docker exploded" in response.get_json()["error"]
+
+
+def test_update_max_users_reports_docker_timeout(fleet):
+    c, runner = fleet
+    created = c.post(
+        "/stacks",
+        json={"name": "alfa", "max_users": 2},
+        headers=H,
+    )
+    assert created.status_code == 200
+
+    def explode(*args, **kwargs):
+        raise RuntimeError("docker timed out")
+
+    runner.compose = explode
+    response = c.post(
+        "/stacks/alfa/max_users",
+        json={"max_users": 9},
+        headers=H,
+    )
+
+    assert response.status_code == 502
+    assert "docker timed out" in response.get_json()["error"]
 
 
 def test_create_max_users_defaults_to_unlimited(fleet):

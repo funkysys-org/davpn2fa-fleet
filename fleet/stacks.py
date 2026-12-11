@@ -395,6 +395,29 @@ def read_max_users(data_dir: str, name: str, fallback=None):
     return fallback
 
 
+def write_max_users(data_dir: str, name: str, max_users: int) -> None:
+    """Persist a new quota in the tenant .env without touching secrets.
+
+    Values stay single-quoted like every fleet-written env line. The
+    caller applies the change with ``compose up -d``.
+    """
+    env_path = os.path.join(stack_dir(data_dir, name), ".env")
+    with open(env_path) as fh:
+        lines = fh.read().splitlines()
+    replacement = f"MAX_VPN_USERS='{max_users}'"
+    for index, line in enumerate(lines):
+        if line.startswith("MAX_VPN_USERS="):
+            lines[index] = replacement
+            break
+    else:
+        lines.append(replacement)
+    tmp_path = env_path + ".tmp"
+    with open(tmp_path, "w") as fh:
+        fh.write("\n".join(lines) + "\n")
+    os.chmod(tmp_path, 0o600)
+    os.replace(tmp_path, env_path)
+
+
 def update(conn, runner, data_dir: str, name: str) -> None:
     """Pull fresh GHCR images and recreate — the fleet's update story."""
     proc = _compose_cmd(runner, name, data_dir, "pull")
